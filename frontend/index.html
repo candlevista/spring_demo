@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>JWT 登录演示</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --bg: #f3f5f8;
+      --card: #fff;
+      --text: #1f2937;
+      --muted: #6b7280;
+      --line: #e5e7eb;
+      --primary: #2563eb;
+      --danger: #dc2626;
+      --ok: #059669;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+    }
+    .wrap {
+      max-width: 420px;
+      margin: 48px auto;
+      padding: 0 16px;
+    }
+    .card {
+      background: var(--card);
+      border-radius: 16px;
+      padding: 28px;
+      box-shadow: 0 10px 30px rgb(15 23 42 / 8%);
+    }
+    h1 { margin: 0 0 8px; font-size: 22px; }
+    p.hint { margin: 0 0 24px; color: var(--muted); font-size: 14px; }
+    label { display: block; font-size: 13px; margin: 12px 0 6px; }
+    input {
+      width: 100%;
+      padding: 10px 12px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      font-size: 14px;
+    }
+    .actions { display: flex; gap: 8px; margin-top: 18px; }
+    button {
+      flex: 1;
+      border: 0;
+      border-radius: 8px;
+      padding: 10px 12px;
+      background: var(--primary);
+      color: #fff;
+      cursor: pointer;
+      font-size: 14px;
+    }
+    button.secondary { background: #111827; }
+    button.ghost { background: #e5e7eb; color: #111827; }
+    .result {
+      margin-top: 18px;
+      padding: 12px;
+      border-radius: 8px;
+      background: #f8fafc;
+      font-size: 13px;
+      white-space: pre-wrap;
+      word-break: break-all;
+      min-height: 72px;
+    }
+    .ok { color: var(--ok); }
+    .err { color: var(--danger); }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="card">
+      <h1>Spring Security + JWT</h1>
+      <p class="hint">前后端分离演示。默认账号 admin / admin123 或 user / user123。</p>
+      <label>用户名</label>
+      <input id="username" value="admin" autocomplete="username" />
+      <label>密码</label>
+      <input id="password" type="password" value="admin123" autocomplete="current-password" />
+      <div class="actions">
+        <button id="loginBtn">登录</button>
+        <button id="registerBtn" class="secondary">注册</button>
+      </div>
+      <div class="actions">
+        <button id="meBtn" class="ghost">当前用户</button>
+        <button id="helloBtn" class="ghost">受保护接口</button>
+        <button id="adminBtn" class="ghost">管理员接口</button>
+      </div>
+      <div id="result" class="result">尚未请求</div>
+    </div>
+  </div>
+  <script>
+    // 后端地址。页面不在 8080 上时，这就是跨域请求，靠后端 CORS 放行。
+    const API = "http://localhost:8080";
+    const resultEl = document.getElementById("result");
+
+    function payload() {
+      return {
+        username: document.getElementById("username").value.trim(),
+        password: document.getElementById("password").value
+      };
+    }
+
+    function show(ok, data) {
+      resultEl.className = "result " + (ok ? "ok" : "err");
+      resultEl.textContent = typeof data === "string" ? data : JSON.stringify(data, null, 2);
+    }
+
+    // 所有接口都走这里：如果本地已有 token，就自动带上 Authorization 头。
+    async function request(path, options = {}) {
+      const token = localStorage.getItem("access_token");
+      const headers = { "Content-Type": "application/json", ...(options.headers || {}) };
+      if (token) {
+        // 后端约定的格式：Bearer + 空格 + JWT
+        headers.Authorization = "Bearer " + token;
+      }
+      const res = await fetch(API + path, { ...options, headers });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw body;
+      }
+      return body;
+    }
+
+    document.getElementById("loginBtn").onclick = async () => {
+      try {
+        const body = await request("/api/auth/login", {
+          method: "POST",
+          body: JSON.stringify(payload())
+        });
+        // 登录成功后把 token 存到浏览器，刷新页面也不会丢（直到过期或手动清掉）
+        localStorage.setItem("access_token", body.data.token);
+        show(true, body);
+      } catch (e) {
+        show(false, e);
+      }
+    };
+
+    document.getElementById("registerBtn").onclick = async () => {
+      try {
+        const body = await request("/api/auth/register", {
+          method: "POST",
+          body: JSON.stringify(payload())
+        });
+        // 这个 demo 注册成功也会返回 token，所以同样存下来，马上就能调受保护接口
+        localStorage.setItem("access_token", body.data.token);
+        show(true, body);
+      } catch (e) {
+        show(false, e);
+      }
+    };
+
+    // 下面三个按钮都需要先登录。没 token 或 token 过期时，后端会返回 401。
+
+    document.getElementById("meBtn").onclick = async () => {
+      try {
+        show(true, await request("/api/auth/me"));
+      } catch (e) {
+        show(false, e);
+      }
+    };
+
+    document.getElementById("helloBtn").onclick = async () => {
+      try {
+        show(true, await request("/api/hello"));
+      } catch (e) {
+        show(false, e);
+      }
+    };
+
+    document.getElementById("adminBtn").onclick = async () => {
+      try {
+        show(true, await request("/api/admin/ping"));
+      } catch (e) {
+        show(false, e);
+      }
+    };
+  </script>
+</body>
+</html>
