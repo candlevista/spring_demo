@@ -4,11 +4,14 @@ import com.example.demo.auth.dto.LoginRequest;
 import com.example.demo.auth.dto.RegisterRequest;
 import com.example.demo.auth.dto.TokenResponse;
 import com.example.demo.auth.dto.UserInfoResponse;
+import com.example.demo.cache.UserCacheService;
 import com.example.demo.common.BusinessException;
+import com.example.demo.search.UserSearchService;
 import com.example.demo.security.JwtService;
 import com.example.demo.user.User;
-import com.example.demo.user.UserRepository;
+import com.example.demo.user.UserMapper;
 import java.util.List;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
@@ -23,27 +26,36 @@ public class AuthService {
 
     private final AuthenticationManager authenticationManager;
     private final JwtService jwtService;
-    private final UserRepository userRepository;
+    private final UserMapper userMapper;
     private final PasswordEncoder passwordEncoder;
+    private final ObjectProvider<UserCacheService> userCacheService;
+    private final ObjectProvider<UserSearchService> userSearchService;
 
     public AuthService(AuthenticationManager authenticationManager, JwtService jwtService,
-            UserRepository userRepository, PasswordEncoder passwordEncoder) {
+            UserMapper userMapper, PasswordEncoder passwordEncoder,
+            ObjectProvider<UserCacheService> userCacheService,
+            ObjectProvider<UserSearchService> userSearchService) {
         this.authenticationManager = authenticationManager;
         this.jwtService = jwtService;
-        this.userRepository = userRepository;
+        this.userMapper = userMapper;
         this.passwordEncoder = passwordEncoder;
+        this.userCacheService = userCacheService;
+        this.userSearchService = userSearchService;
     }
 
     @Transactional
     public TokenResponse register(RegisterRequest request) {
-        if (userRepository.existsByUsername(request.username())) {
+        if (userMapper.existsByUsername(request.username())) {
             throw new BusinessException(HttpStatus.CONFLICT, "用户名已存在");
         }
         // 必须存加密后的密码，绝不能把明文写进数据库
-        User user = userRepository.save(new User(
+        User user = new User(
                 request.username(),
                 passwordEncoder.encode(request.password()),
-                "ROLE_USER"));
+                "ROLE_USER");
+        userMapper.insert(user);
+        // Redis / ES 没开时 ObjectProvider 拿不到 Bean，这里会自动跳过。
+        syncCacheAndSearch(user);
         // 注册成功后直接当成已登录，省得再调一次 login
         Authentication authentication = UsernamePasswordAuthenticationToken.authenticated(
                 user.getUsername(),
@@ -57,13 +69,31 @@ public class AuthService {
         // 失败会抛 BadCredentialsException，由 GlobalExceptionHandler 转成 401
         Authentication authentication = authenticationManager.authenticate(
                 new UsernamePasswordAuthenticationToken(request.username(), request.password()));
+        userMapper.findByUsername(request.username()).ifPresent(this::syncCacheAndSearch);
         return toTokenResponse(authentication);
     }
 
     public UserInfoResponse currentUser(String username) {
-        User user = userRepository.findByUsername(username)
+        UserCacheService cache = userCacheService.getIfAvailable();
+        if (cache != null) {
+            var cached = cache.get(username);
+            if (cached.isPresent()) {
+                return cached.get();
+            }
+        }
+        User user = userMapper.findByUsername(username)
                 .orElseThrow(() -> new BusinessException(HttpStatus.NOT_FOUND, "用户不存在"));
+        // 缓存未命中时回源 MySQL，再回填 Redis，下次就能打中。
+        if (cache != null) {
+            cache.put(user);
+        }
         return new UserInfoResponse(user.getId(), user.getUsername(), List.of(user.getRole()));
+    }
+
+    /** 登录/注册成功后同步 Redis 缓存和 ES 索引，失败只打日志，不回滚登录。 */
+    private void syncCacheAndSearch(User user) {
+        userCacheService.ifAvailable(cache -> cache.put(user));
+        userSearchService.ifAvailable(search -> search.index(user));
     }
 
     private TokenResponse toTokenResponse(Authentication authentication) {

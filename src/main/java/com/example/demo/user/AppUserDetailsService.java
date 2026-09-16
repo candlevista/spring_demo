@@ -7,20 +7,20 @@ import org.springframework.stereotype.Service;
 
 /**
  * Spring Security 登录时会调用这个接口：「根据用户名把用户和加密密码拿出来」。
- * 我们的 User 是 JPA 实体，这里再转成 Security 认识的 UserDetails。
+ * 这里把 users 表记录转成 Security 认识的 UserDetails。
  */
 @Service
 public class AppUserDetailsService implements UserDetailsService {
 
-    private final UserRepository userRepository;
+    private final UserMapper userMapper;
 
-    public AppUserDetailsService(UserRepository userRepository) {
-        this.userRepository = userRepository;
+    public AppUserDetailsService(UserMapper userMapper) {
+        this.userMapper = userMapper;
     }
 
     @Override
     public UserDetails loadUserByUsername(String username) {
-        User user = userRepository.findByUsername(username)
+        User user = userMapper.findByUsername(username)
                 .orElseThrow(() -> new UsernameNotFoundException("用户不存在"));
         return org.springframework.security.core.userdetails.User
                 .withUsername(user.getUsername())

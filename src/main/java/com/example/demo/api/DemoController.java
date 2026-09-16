@@ -12,6 +12,12 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/api")
 public class DemoController {
 
+    /** 公开接口，无需登录。 */
+    @GetMapping("/hello-world")
+    public ApiResponse<String> helloWorld() {
+        return ApiResponse.ok("Hello World");
+    }
+
     /** 任意登录用户都能访问。 */
     @GetMapping("/hello")
     public ApiResponse<Map<String, String>> hello(Authentication authentication) {

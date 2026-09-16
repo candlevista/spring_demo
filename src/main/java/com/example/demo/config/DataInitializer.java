@@ -1,7 +1,9 @@
 package com.example.demo.config;
 
+import com.example.demo.search.UserSearchService;
 import com.example.demo.user.User;
-import com.example.demo.user.UserRepository;
+import com.example.demo.user.UserMapper;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.CommandLineRunner;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Component;
@@ -13,12 +15,15 @@ import org.springframework.stereotype.Component;
 @Component
 public class DataInitializer implements CommandLineRunner {
 
-    private final UserRepository userRepository;
+    private final UserMapper userMapper;
     private final PasswordEncoder passwordEncoder;
+    private final ObjectProvider<UserSearchService> userSearchService;
 
-    public DataInitializer(UserRepository userRepository, PasswordEncoder passwordEncoder) {
-        this.userRepository = userRepository;
+    public DataInitializer(UserMapper userMapper, PasswordEncoder passwordEncoder,
+            ObjectProvider<UserSearchService> userSearchService) {
+        this.userMapper = userMapper;
         this.passwordEncoder = passwordEncoder;
+        this.userSearchService = userSearchService;
     }
 
     @Override
@@ -26,11 +31,13 @@ public class DataInitializer implements CommandLineRunner {
         // 明文密码只在这里出现一次，入库的是 BCrypt 密文
         createIfAbsent("admin", "admin123", "ROLE_ADMIN");
         createIfAbsent("user", "user123", "ROLE_USER");
+        // 把已有账号灌进 ES，方便启动后直接搜 admin / user。ES 没开就跳过。
+        userSearchService.ifAvailable(search -> search.indexAll(userMapper.selectList(null)));
     }
 
     private void createIfAbsent(String username, String rawPassword, String role) {
-        if (!userRepository.existsByUsername(username)) {
-            userRepository.save(new User(username, passwordEncoder.encode(rawPassword), role));
+        if (!userMapper.existsByUsername(username)) {
+            userMapper.insert(new User(username, passwordEncoder.encode(rawPassword), role));
         }
     }
 }

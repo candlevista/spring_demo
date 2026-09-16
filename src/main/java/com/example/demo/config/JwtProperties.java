@@ -4,7 +4,7 @@ import java.time.Duration;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
 /**
- * 对应 application.properties 里的 app.jwt.* 配置。
+ * 对应 application.yml 里的 app.jwt.* 配置。
  * 改配置文件即可调整密钥、签发者和过期时间，不用改 Java 代码。
  */
 @ConfigurationProperties(prefix = "app.jwt")

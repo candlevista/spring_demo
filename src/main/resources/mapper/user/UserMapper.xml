@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<!--
+  namespace 必须等于 Mapper 接口的全限定名，MyBatis 靠它把 XML 和方法对上。
+  文件放在 resources/mapper/<业务>/ 下，和 Java 业务包对应，例如 user → mapper/user。
+-->
+<mapper namespace="com.example.demo.user.UserMapper">
+
+    <resultMap id="UserResultMap" type="com.example.demo.user.User">
+        <id column="id" property="id"/>
+        <result column="username" property="username"/>
+        <result column="password" property="password"/>
+        <result column="role" property="role"/>
+    </resultMap>
+
+    <select id="findByUsername" resultMap="UserResultMap">
+        SELECT id, username, password, role
+        FROM users
+        WHERE username = #{username}
+    </select>
+
+    <!-- COUNT 为 0 时 MyBatis 会把返回值映射成 false。 -->
+    <select id="existsByUsername" resultType="boolean">
+        SELECT COUNT(1)
+        FROM users
+        WHERE username = #{username}
+    </select>
+
+</mapper>

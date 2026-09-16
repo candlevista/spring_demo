@@ -1,0 +1,51 @@
+spring:
+  application:
+    name: demo
+  datasource:
+    # Docker Compose 里的 MySQL（docker compose up -d）。账号密码要和 docker-compose.yml 一致。
+    url: jdbc:mysql://localhost:3306/demo?useUnicode=true&characterEncoding=utf8&connectionCollation=utf8mb4_unicode_ci&serverTimezone=Asia/Shanghai&createDatabaseIfNotExist=true
+    username: root
+    password: "12345678"
+    driver-class-name: com.mysql.cj.jdbc.Driver
+  sql:
+    init:
+      # MySQL 不是嵌入式库，必须 always 才会启动时执行 schema.sql。
+      mode: always
+  data:
+    redis:
+      # 对应 docker-compose 里的 demo-redis。没启动时应用仍能起来，缓存会跳过。
+      host: localhost
+      port: 6379
+      # Redis 默认 16 个库（0-15），这里用 0 号库，避免和别的项目数据混在一起。
+      database: 0
+  elasticsearch:
+    # 对应 docker-compose 里的 demo-es（8.17，已关安全认证）。
+    uris: http://localhost:9200
+
+server:
+  port: 8080
+
+mybatis-plus:
+  # 自定义 SQL 写在 resources/mapper/<业务>/XxxMapper.xml，和 Java 接口同名。
+  mapper-locations: classpath*:/mapper/**/*.xml
+  # XML 里 resultType="User" 时，到这个包下找同名实体。
+  type-aliases-package: com.example.demo.user
+  configuration:
+    # 下划线列名自动映射到驼峰字段，例如 user_name -> userName。
+    map-underscore-to-camel-case: true
+  global-config:
+    db-config:
+      # AUTO = 用数据库自增主键，对应 users.id 的 AUTO_INCREMENT。
+      id-type: auto
+
+app:
+  jwt:
+    # 签名密钥，至少 32 个字符。泄露后别人就能伪造登录态，生产环境务必更换。
+    secret: demo-jwt-secret-change-me-to-at-least-32-bytes
+    # 签发者，会出现在 JWT 的 iss 字段里。
+    issuer: demo-api
+    # token 有效期，过期后需要重新登录。
+    expiration: 2h
+  redis:
+    # 用户信息缓存多久，过期后下次 /api/auth/me 会回源 MySQL 再写入 Redis。
+    user-cache-ttl: 10m

@@ -71,6 +71,10 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
                         // 登录、注册必须匿名可访问，否则永远拿不到 token
                         .requestMatchers("/api/auth/login", "/api/auth/register").permitAll()
+                        // hello world 演示接口，无需登录
+                        .requestMatchers("/api/hello-world").permitAll()
+                        // Redis / ES 连通性检查，方便本地确认中间件
+                        .requestMatchers("/api/redis/ping", "/api/es/ping").permitAll()
                         // hasRole("ADMIN") 实际检查的是权限名 ROLE_ADMIN
                         .requestMatchers("/api/admin/**").hasRole("ADMIN")
                         // 其余接口都要带有效 JWT
@@ -152,7 +156,7 @@ public class SecurityConfig {
         return source;
     }
 
-    /** HS256 要求密钥至少 32 字节，见 application.properties 里的 app.jwt.secret。 */
+    /** HS256 要求密钥至少 32 字节，见 application.yml 里的 app.jwt.secret。 */
     private SecretKey secretKey() {
         byte[] bytes = jwtProperties.getSecret().getBytes(StandardCharsets.UTF_8);
         return new SecretKeySpec(bytes, "HmacSHA256");
