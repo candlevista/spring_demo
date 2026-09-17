@@ -156,7 +156,7 @@ public class SecurityConfig {
         return source;
     }
 
-    /** HS256 要求密钥至少 32 字节，见 application.yml 里的 app.jwt.secret。 */
+    /** HS256 要求密钥至少 32 字节，见 application-dev/prod.yml 里的 app.jwt.secret。 */
     private SecretKey secretKey() {
         byte[] bytes = jwtProperties.getSecret().getBytes(StandardCharsets.UTF_8);
         return new SecretKeySpec(bytes, "HmacSHA256");

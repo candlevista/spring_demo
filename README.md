@@ -26,11 +26,26 @@ docker compose up -d
 docker compose ps
 ```
 
-三个容器就绪后启动应用：
+三个容器就绪后启动应用（默认 `dev` profile，连 localhost）：
 
 ```bash
 export JAVA_HOME=$(/usr/libexec/java_home -v 17)
 ./mvnw spring-boot:run
+```
+
+生产发版用同一份 jar，密钥放在 `.env`（不要提交 git），不要改 yml 再打包：
+
+```bash
+cp .env.example .env
+# 编辑 .env：改 MYSQL_PASSWORD、JWT_SECRET 等（JWT 可用 openssl rand -base64 48 生成）
+
+docker compose up -d
+
+export JAVA_HOME=$(/usr/libexec/java_home -v 17)
+./mvnw -DskipTests package
+
+set -a && source .env && set +a
+java -jar target/demo-0.0.1-SNAPSHOT.jar --spring.profiles.active=prod
 ```
 
 浏览器打开 [http://localhost:8080/api/hello-world](http://localhost:8080/api/hello-world)，应返回：
@@ -132,7 +147,59 @@ curl -s http://localhost:8080/api/admin/ping \
 
 Redis / ES 没启动时，登录注册仍走 MySQL，不会把应用拖死。
 
-配置在 `src/main/resources/application.yml`，账号密码需与 `docker-compose.yml` 一致。
+## 配置拆分
+
+| 文件 | 用途 |
+| --- | --- |
+| `application.yml` | 公共配置；默认 profile 为 `dev` |
+| `application-dev.yml` | 本地 Docker：`localhost` MySQL / Redis / ES |
+| `application-prod.yml` | 生产：用 `MYSQL_*`、`REDIS_*`、`ELASTICSEARCH_URIS`、`JWT_SECRET` 环境变量 |
+| `application-test.yml` | 单元测试：内存 H2，排除 Redis / ES，并提供测试用 JWT 密钥 |
+
+本地账号密码需与 `.env` / `docker-compose.yml` 一致。生产不要把真实密码提交进 git。
+
+## 用 Docker Compose 管密钥（推荐操作）
+
+1. **准备文件**（只做一次）
+
+```bash
+cp .env.example .env
+```
+
+2. **改 `.env`**，例如：
+
+```bash
+MYSQL_ROOT_PASSWORD=换成你的密码
+MYSQL_PASSWORD=换成你的密码          # 给 Spring 用，本机一般和 root 密码相同
+JWT_SECRET=$(openssl rand -base64 48)
+```
+
+`.env` 已在 `.gitignore` 里，**不要 git add**。仓库里只保留 `.env.example` 当模板。
+
+3. **Compose 怎么用到这些变量**
+
+- 项目根目录执行 `docker compose up -d` 时，Compose **自动读取**同目录 `.env`
+- `docker-compose.yml` 里写成 `MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-12345678}`  
+  → 会把密码传进 MySQL 容器，缺省时仍用演示密码 `12345678`
+
+4. **Spring Boot（本机 jar）怎么用同一份密钥**
+
+Compose **不会**自动把 `.env` 塞进你本机的 `java` 进程，需要自己加载：
+
+```bash
+set -a && source .env && set +a
+java -jar target/demo-0.0.1-SNAPSHOT.jar --spring.profiles.active=prod
+```
+
+`application-prod.yml` 会读环境变量 `MYSQL_URL`、`MYSQL_PASSWORD`、`JWT_SECRET` 等。
+
+5. **注意**
+
+| 点 | 说明 |
+| --- | --- |
+| 已有数据卷 | 若 MySQL 早就用旧密码初始化过，只改 `.env` 不会改库里的 root 密码，需要 `docker compose down -v` 重建（会清空数据）或手动改库密码 |
+| 本机开发 | 继续 `./mvnw spring-boot:run`（`dev` profile）即可，不必强制用 `.env` |
+| 以后应用也进 Compose | 给 app 服务加 `env_file: .env`，并把 `MYSQL_URL` 改成 `jdbc:mysql://mysql:3306/demo?...` |
 
 ## Mapper XML
 
