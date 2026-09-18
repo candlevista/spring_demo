@@ -1,0 +1,10 @@
+.git
+.idea
+.vscode
+target
+frontend
+*.iml
+.env
+.env.local
+agent-transcripts
+.DS_Store

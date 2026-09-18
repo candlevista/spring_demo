@@ -2,7 +2,7 @@
 
 Spring Boot 4 演示项目：JWT 登录、MyBatis-Plus、MySQL，以及 Redis 缓存和 Elasticsearch 搜索。
 
-依赖服务用 Docker Compose 跑，应用在本机启动，连 `localhost` 对应端口。
+依赖服务用 Docker Compose 跑；应用可本机启动（连 `localhost`），也可用 `--profile app` 一并容器化。
 
 ## 环境
 
@@ -19,6 +19,8 @@ java -version   # 应看到 17.x
 
 ## 启动
 
+### 方式 A：本机跑应用（默认）
+
 先开 Docker Desktop，再在项目根目录执行：
 
 ```bash
@@ -33,7 +35,26 @@ export JAVA_HOME=$(/usr/libexec/java_home -v 17)
 ./mvnw spring-boot:run
 ```
 
-生产发版用同一份 jar，密钥放在 `.env`（不要提交 git），不要改 yml 再打包：
+
+
+### 方式 B：应用也放进 Docker
+
+```bash
+cp .env.example .env   # 若还没有
+docker compose --profile app up -d --build
+```
+
+会构建 `Dockerfile` 镜像并启动 `demo-app`，容器内通过服务名连 `mysql` / `redis` / `elasticsearch`（不是 localhost）。浏览器访问 [http://localhost:8080/api/hello-world](http://localhost:8080/api/hello-world)。
+
+改代码后重新构建应用：
+
+```bash
+docker compose --profile app up -d --build app
+```
+
+
+
+### 方式 C：本机 jar + prod（密钥用 `.env`）
 
 ```bash
 cp .env.example .env
@@ -56,26 +77,143 @@ java -jar target/demo-0.0.1-SNAPSHOT.jar --spring.profiles.active=prod
 
 静态登录页在 `frontend/index.html`，用浏览器直接打开即可（接口默认指向 `http://localhost:8080`）。
 
-停止依赖：
+停止（含应用容器时加 `--profile app`）：
 
 ```bash
-docker compose down
+docker compose --profile app down
 ```
 
 连数据一起清掉：
 
 ```bash
-docker compose down -v
+docker compose --profile app down -v
 ```
+
+
+
+## 发版到服务器（源码拷贝）
+
+不经过镜像仓库：把源码同步到服务器，在服务器上用 Docker 构建并启动。服务器只需安装 **Docker**（含 Compose 插件），不必单独装 JDK / Maven。
+
+下面把 `user@你的服务器` 和 `/opt/spring_demo` 换成你的 SSH 账号与目录。
+
+### 1. 本机：同步源码
+
+```bash
+# 在项目根目录执行；不要传 .env（密钥在服务器上单独建）
+rsync -avz --delete \
+  --exclude target \
+  --exclude .git \
+  --exclude .env \
+  --exclude .idea \
+  --exclude .vscode \
+  ./ user@你的服务器:/opt/spring_demo/
+```
+
+没有 `rsync` 时，也可打 zip 再 `scp`（同样排除 `target`、`.git`、`.env`）。
+
+### 2. 服务器：首次发版
+
+```bash
+ssh user@你的服务器
+cd /opt/spring_demo
+
+cp .env.example .env
+# 编辑 .env，至少改掉演示密码和 JWT：
+#   MYSQL_ROOT_PASSWORD=...
+#   MYSQL_PASSWORD=...          # 一般与 root 相同
+#   JWT_SECRET=$(openssl rand -base64 48)
+
+# 构建应用镜像并启动 mysql / redis / elasticsearch / app
+docker compose --profile app up -d --build
+docker compose --profile app ps
+```
+
+`app` 服务会在 compose 里把 `MYSQL_URL`、`REDIS_HOST`、`ELASTICSEARCH_URIS` 指到容器服务名，**.env 里给本机用的 localhost 不用改**。
+
+验证（把主机名换成服务器 IP 或域名）：
+
+```bash
+curl http://服务器IP:8080/api/hello-world
+```
+
+开放防火墙 / 安全组的 **8080**（或前面再挂 Nginx 反代到 8080）。
+
+### 3. 以后发版（更新代码）
+
+本机改完再同步一次：
+
+```bash
+rsync -avz --delete \
+  --exclude target \
+  --exclude .git \
+  --exclude .env \
+  --exclude .idea \
+  --exclude .vscode \
+  ./ user@你的服务器:/opt/spring_demo/
+```
+
+服务器上只重建应用容器（中间件数据卷会保留）：
+
+```bash
+ssh user@你的服务器
+cd /opt/spring_demo
+docker compose --profile app up -d --build app
+```
+
+
+
+### 4. 查看日志
+
+各服务使用 `json-file` 驱动，并限制单文件 `10m`、最多 `5` 份滚动。应用日志：
+
+```bash
+# 持续看应用日志
+docker compose --profile app logs -f app
+# 只看最近 200 行
+docker compose --profile app logs --tail=200 -t app
+```
+
+改过 `logging` 配置后，需要**重建容器**才会生效（例如 `docker compose --profile app up -d --force-recreate`）。
+
+### 5. 回滚 / 停服
+
+
+| 操作                      | 命令                                             |
+| ----------------------- | ---------------------------------------------- |
+| 停掉全部容器（保留数据）            | `docker compose --profile app down`            |
+| 停掉并清空 MySQL/Redis/ES 数据 | `docker compose --profile app down -v`（会丢库，慎用） |
+| 回滚                      | 本机切到旧提交后再 `rsync`，服务器再执行 `up -d --build app`   |
+
+
+
+
+### 6. 注意
+
+
+| 点            | 说明                                                            |
+| ------------ | ------------------------------------------------------------- |
+| `.env`       | 只在服务器上维护，不要从本机覆盖过去，也不要提交 git                                  |
+| 已有 MySQL 数据卷 | 只改 `.env` 里的密码不会自动改库内 root 密码                                 |
+| 构建耗时         | 首次 `--build` 要下基础镜像和 Maven 依赖，可能较慢；以后有 Docker 层缓存会快很多         |
+| 静态页          | `frontend/index.html` 需把接口地址改成服务器 IP/域名，或用 Nginx 同源代理         |
+| 日志与容器        | `json-file` 日志随容器；`docker compose down` 删容器后旧日志一般也没了，滚动只防磁盘撑满 |
+
+
+
 
 ## 演示账号
 
-应用启动时会自动建表并写入账号（密码已 BCrypt 加密）：
+启动时会写入演示账号（密码已 BCrypt 加密）。Compose 首次初始化空库时会执行 `schema.sql` 建表；本机 `dev` 仍靠 Spring `sql.init`：
 
-| 用户名 | 密码 | 角色 |
-| --- | --- | --- |
+
+| 用户名     | 密码         | 角色           |
+| ------- | ---------- | ------------ |
 | `admin` | `admin123` | `ROLE_ADMIN` |
-| `user` | `user123` | `ROLE_USER` |
+| `user`  | `user123`  | `ROLE_USER`  |
+
+
+
 
 ## 接口
 
@@ -85,6 +223,8 @@ docker compose down -v
 Authorization: Bearer <token>
 ```
 
+
+
 ### 公开
 
 ```bash
@@ -92,6 +232,8 @@ curl http://localhost:8080/api/hello-world
 curl http://localhost:8080/api/redis/ping
 curl http://localhost:8080/api/es/ping
 ```
+
+
 
 ### 登录 / 注册 / 当前用户
 
@@ -111,6 +253,8 @@ curl -s -X POST http://localhost:8080/api/auth/register \
   -H 'Content-Type: application/json' \
   -d '{"username":"alice","password":"alice123"}'
 ```
+
+
 
 ### 需要 JWT
 
@@ -136,25 +280,29 @@ curl -s http://localhost:8080/api/admin/ping \
 
 ## 技术栈
 
-| 部分 | 说明 |
-| --- | --- |
-| Spring Boot 4.1 / Java 17 | Web、Security、校验 |
-| JWT | 无 Session，Header 里放 Bearer token |
-| MyBatis-Plus | 访问 MySQL；表结构在 `src/main/resources/schema.sql`。`insert` 等用 `BaseMapper`，自定义 SQL 放 `src/main/resources/mapper/<业务>/XxxMapper.xml` |
-| MySQL 8.4 | `localhost:3306`，库名 `demo`，root / `12345678` |
-| Redis | 缓存 `/api/auth/me` 的用户信息，默认 10 分钟 |
-| Elasticsearch 8.17 | 索引 `demo_users`，按用户名搜索 |
+
+| 部分                        | 说明                                                                                                                              |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| Spring Boot 4.1 / Java 17 | Web、Security、校验                                                                                                                 |
+| JWT                       | 无 Session，Header 里放 Bearer token                                                                                                |
+| MyBatis-Plus              | 访问 MySQL；表结构在 `src/main/resources/schema.sql`。`insert` 等用 `BaseMapper`，自定义 SQL 放 `src/main/resources/mapper/<业务>/XxxMapper.xml` |
+| MySQL 8.4                 | `localhost:3306`，库名 `demo`，root / `12345678`                                                                                    |
+| Redis                     | 缓存 `/api/auth/me` 的用户信息，默认 10 分钟                                                                                                |
+| Elasticsearch 8.17        | 索引 `demo_users`，按用户名搜索                                                                                                          |
+
 
 Redis / ES 没启动时，登录注册仍走 MySQL，不会把应用拖死。
 
 ## 配置拆分
 
-| 文件 | 用途 |
-| --- | --- |
-| `application.yml` | 公共配置；默认 profile 为 `dev` |
-| `application-dev.yml` | 本地 Docker：`localhost` MySQL / Redis / ES |
+
+| 文件                     | 用途                                                              |
+| ---------------------- | --------------------------------------------------------------- |
+| `application.yml`      | 公共配置；默认 profile 为 `dev`                                         |
+| `application-dev.yml`  | 本地 Docker：`localhost` MySQL / Redis / ES                        |
 | `application-prod.yml` | 生产：用 `MYSQL_*`、`REDIS_*`、`ELASTICSEARCH_URIS`、`JWT_SECRET` 环境变量 |
-| `application-test.yml` | 单元测试：内存 H2，排除 Redis / ES，并提供测试用 JWT 密钥 |
+| `application-test.yml` | 单元测试：内存 H2，排除 Redis / ES，并提供测试用 JWT 密钥                          |
+
 
 本地账号密码需与 `.env` / `docker-compose.yml` 一致。生产不要把真实密码提交进 git。
 
@@ -166,7 +314,7 @@ Redis / ES 没启动时，登录注册仍走 MySQL，不会把应用拖死。
 cp .env.example .env
 ```
 
-2. **改 `.env`**，例如：
+1. **改** `.env`，例如：
 
 ```bash
 MYSQL_ROOT_PASSWORD=换成你的密码
@@ -176,13 +324,13 @@ JWT_SECRET=$(openssl rand -base64 48)
 
 `.env` 已在 `.gitignore` 里，**不要 git add**。仓库里只保留 `.env.example` 当模板。
 
-3. **Compose 怎么用到这些变量**
+1. **Compose 怎么用到这些变量**
 
 - 项目根目录执行 `docker compose up -d` 时，Compose **自动读取**同目录 `.env`
 - `docker-compose.yml` 里写成 `MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-12345678}`  
-  → 会把密码传进 MySQL 容器，缺省时仍用演示密码 `12345678`
+→ 会把密码传进 MySQL 容器，缺省时仍用演示密码 `12345678`
 
-4. **Spring Boot（本机 jar）怎么用同一份密钥**
+1. **Spring Boot（本机 jar）怎么用同一份密钥**
 
 Compose **不会**自动把 `.env` 塞进你本机的 `java` 进程，需要自己加载：
 
@@ -193,13 +341,17 @@ java -jar target/demo-0.0.1-SNAPSHOT.jar --spring.profiles.active=prod
 
 `application-prod.yml` 会读环境变量 `MYSQL_URL`、`MYSQL_PASSWORD`、`JWT_SECRET` 等。
 
-5. **注意**
+1. **注意**
 
-| 点 | 说明 |
-| --- | --- |
-| 已有数据卷 | 若 MySQL 早就用旧密码初始化过，只改 `.env` 不会改库里的 root 密码，需要 `docker compose down -v` 重建（会清空数据）或手动改库密码 |
-| 本机开发 | 继续 `./mvnw spring-boot:run`（`dev` profile）即可，不必强制用 `.env` |
-| 以后应用也进 Compose | 给 app 服务加 `env_file: .env`，并把 `MYSQL_URL` 改成 `jdbc:mysql://mysql:3306/demo?...` |
+
+| 点                | 说明                                                                                                        |
+| ---------------- | --------------------------------------------------------------------------------------------------------- |
+| 已有数据卷            | 若 MySQL 早就用旧密码初始化过，只改 `.env` 不会改库里的 root 密码，需要 `docker compose down -v` 重建（会清空数据）或手动改库密码                  |
+| 本机开发             | 继续 `./mvnw spring-boot:run`（`dev` profile）即可，不必强制用 `.env`                                                 |
+| 应用进 Compose / 发版 | 本地或服务器：`docker compose --profile app up -d --build`；详见上文「发版到服务器」；app 已写好服务名，`.env` 里 localhost 仍给本机 jar 用 |
+
+
+
 
 ## Mapper XML
 
@@ -219,6 +371,8 @@ src/main/resources/mapper/user/UserMapper.xml
 export JAVA_HOME=$(/usr/libexec/java_home -v 17)
 ./mvnw test
 ```
+
+
 
 ## 常见问题
 

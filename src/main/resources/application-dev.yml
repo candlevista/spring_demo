@@ -22,3 +22,8 @@ app:
   jwt:
     # 仅本地演示用；生产务必在 prod 里用环境变量换掉。
     secret: demo-jwt-secret-change-me-to-at-least-32-bytes
+
+logging:
+  level:
+    # 本地把业务包开到 DEBUG，方便看缓存 / 搜索降级等细节。
+    com.example.demo: DEBUG

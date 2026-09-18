@@ -9,6 +9,15 @@ spring:
 server:
   port: 8080
 
+# 默认打到控制台（容器里用 docker compose logs -f app 看）。
+# 级别可在 application-dev / application-prod 覆盖。
+logging:
+  pattern:
+    console: "%d{yyyy-MM-dd HH:mm:ss.SSS} [%thread] %-5level %logger{36} - %msg%n"
+  level:
+    root: INFO
+    com.example.demo: INFO
+
 mybatis-plus:
   # 自定义 SQL 写在 resources/mapper/<业务>/XxxMapper.xml，和 Java 接口同名。
   mapper-locations: classpath*:/mapper/**/*.xml

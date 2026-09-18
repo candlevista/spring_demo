@@ -1,18 +1,33 @@
-# 本地依赖：MySQL + Redis + Elasticsearch。
-# 应用仍在本机跑，连 localhost 对应端口即可。
+# 本地依赖：MySQL + Redis + Elasticsearch；可选把 Spring Boot 也容器化。
 #
 # 密钥放在同目录 .env（从 .env.example 复制），不要提交 git。
 # Compose 会自动加载 .env 里的变量。
 #
-# 启动：docker compose up -d
-# 停止：docker compose down
-# 清数据：docker compose down -v
+# 只起中间件（本机跑 jar / mvnw）：
+#   docker compose up -d
+#
+# 中间件 + 应用容器（首次会构建镜像，稍慢）：
+#   docker compose --profile app up -d --build
+#
+# 停止：docker compose --profile app down
+# 清数据：docker compose --profile app down -v
+#
+# 日志：json-file + 滚动（单文件上限 / 保留份数），用 docker compose logs 查看。
+
+# 各服务共用的日志驱动配置（YAML 锚点，避免复制粘贴）
+x-logging: &default-logging
+  driver: json-file
+  options:
+    # 单文件上限 10MB，最多保留 5 个，避免磁盘被日志撑满
+    max-size: "10m"
+    max-file: "5"
 
 services:
   mysql:
     image: mysql:8.4
     container_name: demo-mysql
     restart: unless-stopped
+    logging: *default-logging
     ports:
       - "3306:3306"
     environment:
@@ -25,6 +40,8 @@ services:
       - --collation-server=utf8mb4_unicode_ci
     volumes:
       - mysql-data:/var/lib/mysql
+      # 仅数据卷首次创建时执行，给空库建表
+      - ./src/main/resources/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
     healthcheck:
       # $$ 让容器内 shell 读环境变量 MYSQL_ROOT_PASSWORD
       test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p$$MYSQL_ROOT_PASSWORD --silent"]
@@ -37,6 +54,7 @@ services:
     image: redis:7-alpine
     container_name: demo-redis
     restart: unless-stopped
+    logging: *default-logging
     ports:
       - "6379:6379"
     command: ["redis-server", "--appendonly", "yes"]
@@ -52,6 +70,7 @@ services:
     image: docker.elastic.co/elasticsearch/elasticsearch:8.17.0
     container_name: demo-es
     restart: unless-stopped
+    logging: *default-logging
     ports:
       - "9200:9200"
     environment:
@@ -67,6 +86,34 @@ services:
       timeout: 5s
       retries: 20
       start_period: 40s
+
+  # 默认不启动。加 --profile app 才会构建并运行。
+  app:
+    profiles: ["app"]
+    build: .
+    image: spring-demo-app:local
+    container_name: demo-app
+    restart: unless-stopped
+    logging: *default-logging
+    ports:
+      - "8080:8080"
+    environment:
+      SPRING_PROFILES_ACTIVE: prod
+      # 容器内要用 Compose 服务名，不能写 localhost
+      MYSQL_URL: jdbc:mysql://mysql:3306/demo?useUnicode=true&characterEncoding=utf8&connectionCollation=utf8mb4_unicode_ci&serverTimezone=Asia/Shanghai
+      MYSQL_USER: ${MYSQL_USER:-root}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-12345678}
+      REDIS_HOST: redis
+      REDIS_PORT: "6379"
+      ELASTICSEARCH_URIS: http://elasticsearch:9200
+      JWT_SECRET: ${JWT_SECRET:-demo-jwt-secret-change-me-to-at-least-32-bytes}
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      elasticsearch:
+        condition: service_healthy
 
 volumes:
   mysql-data:

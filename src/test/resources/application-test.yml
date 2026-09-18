@@ -25,3 +25,9 @@ app:
   jwt:
     # test 不激活 dev，密钥要单独给，否则 JwtEncoder 起不来。
     secret: demo-jwt-secret-change-me-to-at-least-32-bytes
+
+logging:
+  level:
+    # 单测输出保持干净；需要排查时再临时调高。
+    root: WARN
+    com.example.demo: INFO
