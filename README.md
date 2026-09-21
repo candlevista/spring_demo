@@ -316,6 +316,44 @@ curl -s -X POST http://localhost:8080/api/es/users/reindex \
   -H "Authorization: Bearer $TOKEN"
 ```
 
+商品（详情走 MySQL，搜索走 Elasticsearch；ES 没开时搜索返回 503，添加和详情仍可用）：
+
+```bash
+curl -s -X POST http://localhost:8080/api/products \
+  -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"name":"红茶","description":"一盒","price":19.90}'
+
+curl -s http://localhost:8080/api/products/1 \
+  -H "Authorization: Bearer $TOKEN"
+
+curl -s "http://localhost:8080/api/products/search?q=茶&minPrice=10&maxPrice=30" \
+  -H "Authorization: Bearer $TOKEN"
+
+curl -s -X DELETE http://localhost:8080/api/products/1 \
+  -H "Authorization: Bearer $TOKEN"
+```
+
+订单（关联当前登录用户和商品；普通用户只能改、删、搜自己的订单，管理员可以操作全部。ES 没开时搜索返回 503）：
+
+```bash
+curl -s -X POST http://localhost:8080/api/orders \
+  -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"items":[{"productId":1,"quantity":2}]}'
+
+curl -s -X PUT http://localhost:8080/api/orders/1 \
+  -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"status":"PAID"}'
+
+curl -s "http://localhost:8080/api/orders/search?q=红茶" \
+  -H "Authorization: Bearer $TOKEN"
+
+curl -s -X DELETE http://localhost:8080/api/orders/1 \
+  -H "Authorization: Bearer $TOKEN"
+```
+
 仅管理员：
 
 ```bash
@@ -324,6 +362,45 @@ curl -s http://localhost:8080/api/admin/ping \
 ```
 
 用 `user` 账号访问 `/api/admin/ping` 会返回 403。
+
+## 目录结构
+
+Java 按业务分包，不按全局的 `controller` / `service` / `mapper` 拆。一个业务的接口、实体、数据访问和搜索放在同一个包里。
+
+```text
+src/main/java/com/example/demo
+├── DemoApplication.java     # 启动入口
+├── api/                     # 演示接口：hello、Redis/ES 探活、用户重建索引
+├── auth/                    # 登录、注册
+│   └── dto/                 # 只给接口收发的对象，不对应数据库表
+├── user/                    # 用户、Redis 缓存
+│   └── search/              # 用户名搜索（Elasticsearch）
+├── product/                 # 商品
+│   ├── dto/
+│   └── search/
+├── order/                   # 订单，关联用户和商品
+│   ├── dto/
+│   └── search/
+├── security/                # JWT、未登录 401、无权限 403
+├── config/                  # Security、启动灌入演示账号、配置项
+└── common/                  # 统一返回、业务异常、全局异常处理
+
+src/main/resources
+├── application.yml          # 公共配置
+├── application-dev.yml      # 本机
+├── application-prod.yml     # 生产环境变量
+├── db/migration/            # Flyway：V1 用户、V2 商品、V3 订单
+└── mapper/user/             # 自定义 SQL，和 user 包对应
+
+src/test/                    # 单元测试，内存 H2，不连 Redis / ES
+frontend/                    # 静态登录页
+```
+
+约定：
+
+- `dto` 是接口的请求和响应，例如登录参数、下单参数。表对应的类是 `User`、`Product`、`Order`。
+- 搜索只服务当前业务，所以放在 `user/search`、`product/search`、`order/search`，不单独做全局 `search` 包。
+- 以后再加店铺，就新建同级的 `shop/` 包，不要往 `api` 里堆。
 
 ## 技术栈
 
@@ -336,7 +413,7 @@ curl -s http://localhost:8080/api/admin/ping \
 | Flyway | 表结构版本化迁移，脚本在 `src/main/resources/db/migration/` |
 | MySQL 8.4 | `localhost:3306`，库名 `demo`，root / `12345678` |
 | Redis | 缓存 `/api/auth/me` 的用户信息，默认 10 分钟 |
-| Elasticsearch 8.17 | 索引 `demo_users`，按用户名搜索 |
+| Elasticsearch 8.17 | 索引 `demo_users`（用户名）、`demo_products`（商品名）、`demo_orders`（订单里的商品名） |
 
 
 Redis / ES 没启动时，登录注册仍走 MySQL，不会把应用拖死。

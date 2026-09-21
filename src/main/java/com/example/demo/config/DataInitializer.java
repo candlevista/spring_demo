@@ -1,6 +1,6 @@
 package com.example.demo.config;
 
-import com.example.demo.search.UserSearchService;
+import com.example.demo.user.search.UserSearchService;
 import com.example.demo.user.User;
 import com.example.demo.user.UserMapper;
 import org.springframework.beans.factory.ObjectProvider;

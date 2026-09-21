@@ -1,4 +1,4 @@
-package com.example.demo.search;
+package com.example.demo.user.search;
 
 import lombok.AllArgsConstructor;
 import lombok.Data;

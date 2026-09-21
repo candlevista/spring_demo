@@ -1,8 +1,7 @@
-package com.example.demo.cache;
+package com.example.demo.user;
 
 import com.example.demo.auth.dto.UserInfoResponse;
 import com.example.demo.config.RedisCacheProperties;
-import com.example.demo.user.User;
 import java.util.List;
 import java.util.Optional;
 import org.slf4j.Logger;

@@ -1,11 +1,11 @@
 package com.example.demo.api;
 
-import com.example.demo.cache.UserCacheService;
 import com.example.demo.common.ApiResponse;
 import com.example.demo.common.BusinessException;
-import com.example.demo.search.UserDocument;
-import com.example.demo.search.UserSearchService;
+import com.example.demo.user.UserCacheService;
 import com.example.demo.user.UserMapper;
+import com.example.demo.user.search.UserDocument;
+import com.example.demo.user.search.UserSearchService;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
