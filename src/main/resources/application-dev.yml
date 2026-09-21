@@ -6,10 +6,6 @@ spring:
     username: root
     password: "12345678"
     driver-class-name: com.mysql.cj.jdbc.Driver
-  sql:
-    init:
-      # 开发环境启动时执行 schema.sql 建表。
-      mode: always
   data:
     redis:
       host: localhost

@@ -73,6 +73,8 @@ public class SecurityConfig {
                         .requestMatchers("/api/auth/login", "/api/auth/register").permitAll()
                         // hello world 演示接口，无需登录
                         .requestMatchers("/api/hello-world").permitAll()
+                        // Docker / 探活用；只放行 health，其它 actuator 端点仍需登录
+                        .requestMatchers("/actuator/health", "/actuator/health/**").permitAll()
                         // Redis / ES 连通性检查，方便本地确认中间件
                         .requestMatchers("/api/redis/ping", "/api/es/ping").permitAll()
                         // hasRole("ADMIN") 实际检查的是权限名 ROLE_ADMIN

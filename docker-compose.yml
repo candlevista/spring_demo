@@ -40,9 +40,8 @@ services:
       - --collation-server=utf8mb4_unicode_ci
     volumes:
       - mysql-data:/var/lib/mysql
-      # 仅数据卷首次创建时执行，给空库建表
-      - ./src/main/resources/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
     healthcheck:
+      # docker健康检测，容器内shell执行mysqladmin ping命令，检测mysql是否健康
       # $$ 让容器内 shell 读环境变量 MYSQL_ROOT_PASSWORD
       test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p$$MYSQL_ROOT_PASSWORD --silent"]
       interval: 5s
@@ -61,6 +60,7 @@ services:
     volumes:
       - redis-data:/data
     healthcheck:
+      # docker健康检测，容器内shell执行redis-cli ping命令，检测redis是否健康
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
       timeout: 3s
@@ -81,6 +81,7 @@ services:
     volumes:
       - es-data:/usr/share/elasticsearch/data
     healthcheck:
+      # docker健康检测，容器内shell执行curl -fsS http://127.0.0.1:9200命令，检测elasticsearch是否健康
       test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:9200 >/dev/null || exit 1"]
       interval: 10s
       timeout: 5s
@@ -114,6 +115,13 @@ services:
         condition: service_healthy
       elasticsearch:
         condition: service_healthy
+    healthcheck:
+      # 打 Actuator；镜像里已装 curl。start_period 给 JVM 冷启动留时间。
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8080/actuator/health | grep -q '\"status\":\"UP\"'"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 60s
 
 volumes:
   mysql-data:

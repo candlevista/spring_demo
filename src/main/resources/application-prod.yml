@@ -8,10 +8,6 @@ spring:
     username: ${MYSQL_USER}
     password: ${MYSQL_PASSWORD}
     driver-class-name: com.mysql.cj.jdbc.Driver
-  sql:
-    init:
-      # 生产表结构用迁移工具维护，不要每次启动自动跑 schema.sql。
-      mode: never
   data:
     redis:
       host: ${REDIS_HOST:localhost}

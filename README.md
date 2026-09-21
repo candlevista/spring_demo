@@ -126,16 +126,9 @@ cp .env.example .env
 
 # 构建应用镜像并启动 mysql / redis / elasticsearch / app
 docker compose --profile app up -d --build
-docker compose --profile app ps
 ```
 
 `app` 服务会在 compose 里把 `MYSQL_URL`、`REDIS_HOST`、`ELASTICSEARCH_URIS` 指到容器服务名，**.env 里给本机用的 localhost 不用改**。
-
-验证（把主机名换成服务器 IP 或域名）：
-
-```bash
-curl http://服务器IP:8080/api/hello-world
-```
 
 开放防火墙 / 安全组的 **8080**（或前面再挂 Nginx 反代到 8080）。
 
@@ -161,56 +154,107 @@ cd /opt/spring_demo
 docker compose --profile app up -d --build app
 ```
 
+### 4. 部署后检查
+
+#### 容器状态
+
+```bash
+cd /opt/spring_demo
+docker compose --profile app ps
+```
+
+期望 `mysql` / `redis` / `elasticsearch` / `app` 均为 `Up`，且 `app` 为 `healthy`（JVM 冷启动可能要等 1～2 分钟）。
+
+#### 健康检查与公开接口
+
+```bash
+# 服务器本机
+curl -s http://127.0.0.1:8080/actuator/health
+# 期望：{"status":"UP"}
+
+curl -s http://127.0.0.1:8080/api/hello-world
+
+# 外网（换成服务器 IP 或域名）
+curl -s http://服务器IP:8080/actuator/health
+curl -s http://服务器IP:8080/api/hello-world
+```
+
+本机通、外网不通时，先查安全组 / 防火墙是否放行 **8080**。
+
+#### 应用日志
+
+```bash
+docker compose --profile app logs --tail=100 -t app
+docker compose --profile app logs -f app
+```
+
+启动成功一般能看到 `Started ...`；若 `app` 反复重启或不健康，看这里的异常栈。
+
+#### 业务冒烟（可选）
+
+```bash
+curl -s -X POST http://服务器IP:8080/api/auth/login \
+  -H 'Content-Type: application/json' \
+  -d '{"username":"admin","password":"admin123"}'
+
+TOKEN=把上面返回的 token 贴这里
+
+curl -s http://服务器IP:8080/api/auth/me \
+  -H "Authorization: Bearer $TOKEN"
+
+curl -s http://服务器IP:8080/api/redis/ping
+curl -s http://服务器IP:8080/api/es/ping
+```
+
+#### 常见现象
 
 
-### 4. 查看日志
+| 现象 | 常见原因 |
+| --- | --- |
+| `app` 一直 `starting` / `unhealthy` | 还在冷启动，或 `logs app` 里连不上 MySQL / JWT 未配 |
+| 本机 curl 通、外网不通 | 安全组 / 防火墙未放行 8080 |
+| 登录失败 / 401 | `.env` 与库不一致、空库未写入演示账号，或 JWT 配置问题 |
+
+最快验收：`ps` 里 `app` 为 `healthy`，且 `/actuator/health` 返回 `UP`。
+
+### 5. 查看日志
 
 各服务使用 `json-file` 驱动，并限制单文件 `10m`、最多 `5` 份滚动。应用日志：
 
 ```bash
-# 持续看应用日志
 docker compose --profile app logs -f app
-# 只看最近 200 行
 docker compose --profile app logs --tail=200 -t app
 ```
 
 改过 `logging` 配置后，需要**重建容器**才会生效（例如 `docker compose --profile app up -d --force-recreate`）。
 
-### 5. 回滚 / 停服
+### 6. 回滚 / 停服
 
-
-| 操作                      | 命令                                             |
-| ----------------------- | ---------------------------------------------- |
-| 停掉全部容器（保留数据）            | `docker compose --profile app down`            |
+| 操作 | 命令 |
+| --- | --- |
+| 停掉全部容器（保留数据） | `docker compose --profile app down` |
 | 停掉并清空 MySQL/Redis/ES 数据 | `docker compose --profile app down -v`（会丢库，慎用） |
-| 回滚                      | 本机切到旧提交后再 `rsync`，服务器再执行 `up -d --build app`   |
+| 回滚 | 本机切到旧提交后再 `rsync`，服务器再执行 `up -d --build app` |
 
+### 7. 注意
 
-
-
-### 6. 注意
-
-
-| 点            | 说明                                                            |
-| ------------ | ------------------------------------------------------------- |
-| `.env`       | 只在服务器上维护，不要从本机覆盖过去，也不要提交 git                                  |
-| 已有 MySQL 数据卷 | 只改 `.env` 里的密码不会自动改库内 root 密码                                 |
-| 构建耗时         | 首次 `--build` 要下基础镜像和 Maven 依赖，可能较慢；以后有 Docker 层缓存会快很多         |
-| 静态页          | `frontend/index.html` 需把接口地址改成服务器 IP/域名，或用 Nginx 同源代理         |
-| 日志与容器        | `json-file` 日志随容器；`docker compose down` 删容器后旧日志一般也没了，滚动只防磁盘撑满 |
-
-
-
+| 点 | 说明 |
+| --- | --- |
+| `.env` | 只在服务器上维护，不要从本机覆盖过去，也不要提交 git |
+| 已有 MySQL 数据卷 | 只改 `.env` 里的密码不会自动改库内 root 密码 |
+| 构建耗时 | 首次 `--build` 要下基础镜像和 Maven 依赖，可能较慢；以后有 Docker 层缓存会快很多 |
+| 静态页 | `frontend/index.html` 需把接口地址改成服务器 IP/域名，或用 Nginx 同源代理 |
+| 日志与容器 | `json-file` 日志随容器；`docker compose down` 删容器后旧日志一般也没了，滚动只防磁盘撑满 |
+| 应用探活 | Compose 通过 `/actuator/health` 判定 `app` 是否 healthy；Redis / ES 不参与该判定 |
 
 ## 演示账号
 
-启动时会写入演示账号（密码已 BCrypt 加密）。Compose 首次初始化空库时会执行 `schema.sql` 建表；本机 `dev` 仍靠 Spring `sql.init`：
+应用启动时 Flyway 先迁移表结构，再由 `DataInitializer` 写入演示账号（密码已 BCrypt 加密）：
 
-
-| 用户名     | 密码         | 角色           |
-| ------- | ---------- | ------------ |
+| 用户名 | 密码 | 角色 |
+| --- | --- | --- |
 | `admin` | `admin123` | `ROLE_ADMIN` |
-| `user`  | `user123`  | `ROLE_USER`  |
+| `user` | `user123` | `ROLE_USER` |
 
 
 
@@ -229,9 +273,12 @@ Authorization: Bearer <token>
 
 ```bash
 curl http://localhost:8080/api/hello-world
+curl http://localhost:8080/actuator/health
 curl http://localhost:8080/api/redis/ping
 curl http://localhost:8080/api/es/ping
 ```
+
+`/actuator/health` 给 Docker Compose 探活用；只暴露 health，不含 env 等敏感端点。Redis / ES 不参与该判定（与业务降级策略一致）。
 
 
 
@@ -281,14 +328,15 @@ curl -s http://localhost:8080/api/admin/ping \
 ## 技术栈
 
 
-| 部分                        | 说明                                                                                                                              |
-| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| Spring Boot 4.1 / Java 17 | Web、Security、校验                                                                                                                 |
-| JWT                       | 无 Session，Header 里放 Bearer token                                                                                                |
-| MyBatis-Plus              | 访问 MySQL；表结构在 `src/main/resources/schema.sql`。`insert` 等用 `BaseMapper`，自定义 SQL 放 `src/main/resources/mapper/<业务>/XxxMapper.xml` |
-| MySQL 8.4                 | `localhost:3306`，库名 `demo`，root / `12345678`                                                                                    |
-| Redis                     | 缓存 `/api/auth/me` 的用户信息，默认 10 分钟                                                                                                |
-| Elasticsearch 8.17        | 索引 `demo_users`，按用户名搜索                                                                                                          |
+| 部分 | 说明 |
+| --- | --- |
+| Spring Boot 4.1 / Java 17 | Web、Security、校验 |
+| JWT | 无 Session，Header 里放 Bearer token |
+| MyBatis-Plus | 访问 MySQL。`insert` 等用 `BaseMapper`，自定义 SQL 放 `src/main/resources/mapper/<业务>/XxxMapper.xml` |
+| Flyway | 表结构版本化迁移，脚本在 `src/main/resources/db/migration/` |
+| MySQL 8.4 | `localhost:3306`，库名 `demo`，root / `12345678` |
+| Redis | 缓存 `/api/auth/me` 的用户信息，默认 10 分钟 |
+| Elasticsearch 8.17 | 索引 `demo_users`，按用户名搜索 |
 
 
 Redis / ES 没启动时，登录注册仍走 MySQL，不会把应用拖死。
@@ -296,12 +344,13 @@ Redis / ES 没启动时，登录注册仍走 MySQL，不会把应用拖死。
 ## 配置拆分
 
 
-| 文件                     | 用途                                                              |
-| ---------------------- | --------------------------------------------------------------- |
-| `application.yml`      | 公共配置；默认 profile 为 `dev`                                         |
-| `application-dev.yml`  | 本地 Docker：`localhost` MySQL / Redis / ES                        |
+| 文件 | 用途 |
+| --- | --- |
+| `application.yml` | 公共配置；默认 profile 为 `dev`；Flyway 与 sql.init |
+| `application-dev.yml` | 本地 Docker：`localhost` MySQL / Redis / ES |
 | `application-prod.yml` | 生产：用 `MYSQL_*`、`REDIS_*`、`ELASTICSEARCH_URIS`、`JWT_SECRET` 环境变量 |
-| `application-test.yml` | 单元测试：内存 H2，排除 Redis / ES，并提供测试用 JWT 密钥                          |
+| `application-test.yml` | 单元测试：内存 H2，排除 Redis / ES，并提供测试用 JWT 密钥 |
+| `db/migration/V*.sql` | Flyway 迁移脚本；应用启动时自动执行未跑过的版本 |
 
 
 本地账号密码需与 `.env` / `docker-compose.yml` 一致。生产不要把真实密码提交进 git。
@@ -352,6 +401,32 @@ java -jar target/demo-0.0.1-SNAPSHOT.jar --spring.profiles.active=prod
 
 
 
+
+## 数据库迁移（Flyway）
+
+表结构由 Flyway 在**应用启动时**自动迁移，不再使用 `schema.sql` / `spring.sql.init`。
+
+脚本目录：
+
+```
+src/main/resources/db/migration/
+  V1__create_users.sql          # 已有：创建 users 表
+  V2__add_xxx.sql               # 以后改表：新增文件，不要改已发布的 V1
+```
+
+约定：
+
+- 文件名：`V<版本>__<描述>.sql`（两个下划线）
+- **不要修改**已经在任何环境执行过的脚本；要改结构就加新版本
+- 空库：启动时执行尚未跑过的脚本
+- 以前用 `schema.sql` 建过表、还没有 `flyway_schema_history` 的库：会 baseline 到 V1，避免重复建表失败
+
+本地若要「从零重建库」（会清空数据）：
+
+```bash
+docker compose --profile app down -v
+docker compose --profile app up -d --build
+```
 
 ## Mapper XML
 

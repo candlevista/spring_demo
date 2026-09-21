@@ -26,4 +26,11 @@ class HelloWorldTests {
                 .andExpect(jsonPath("$.code").value(0))
                 .andExpect(jsonPath("$.data").value("Hello World"));
     }
+
+    @Test
+    void actuatorHealthIsPublicAndUp() throws Exception {
+        mockMvc.perform(get("/actuator/health"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("UP"));
+    }
 }

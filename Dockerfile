@@ -28,8 +28,11 @@ RUN ./mvnw -B -DskipTests package \
 FROM eclipse-temurin:17-jre-jammy
 WORKDIR /app
 
-# 非 root 用户跑进程，降低容器被攻破后的权限面
-RUN groupadd --system spring && useradd --system --gid spring spring
+# 非 root 用户跑进程；装 curl 给 Compose healthcheck 用（探活由 root 执行，不经过 spring 用户）
+RUN groupadd --system spring && useradd --system --gid spring spring \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends curl \
+    && rm -rf /var/lib/apt/lists/*
 
 # 只从 build 阶段带走 fat jar，并交给 spring 用户
 COPY --from=build --chown=spring:spring /workspace/app.jar /app/app.jar
