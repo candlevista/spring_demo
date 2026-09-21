@@ -389,7 +389,7 @@ src/main/resources
 ├── application.yml          # 公共配置
 ├── application-dev.yml      # 本机
 ├── application-prod.yml     # 生产环境变量
-├── db/migration/            # Flyway：V1 用户、V2 商品、V3 订单
+├── db/migration/            # Flyway：当前只有 V1__init_schema.sql
 └── mapper/user/             # 自定义 SQL，和 user 包对应
 
 src/test/                    # 单元测试，内存 H2，不连 Redis / ES
@@ -487,8 +487,8 @@ java -jar target/demo-0.0.1-SNAPSHOT.jar --spring.profiles.active=prod
 
 ```
 src/main/resources/db/migration/
-  V1__create_users.sql          # 已有：创建 users 表
-  V2__add_xxx.sql               # 以后改表：新增文件，不要改已发布的 V1
+  V1__init_schema.sql           # 初始：users / products / orders / order_items
+  V2__add_xxx.sql               # 以后正式环境改表：新增文件，不要改已发布的 V1
 ```
 
 约定：
@@ -497,6 +497,7 @@ src/main/resources/db/migration/
 - **不要修改**已经在任何环境执行过的脚本；要改结构就加新版本
 - 空库：启动时执行尚未跑过的脚本
 - 以前用 `schema.sql` 建过表、还没有 `flyway_schema_history` 的库：会 baseline 到 V1，避免重复建表失败
+- 本机已跑过旧的 V1/V2/V3 时，合并后需重建库（会清空数据）：`docker compose --profile app down -v` 后再启动
 
 本地若要「从零重建库」（会清空数据）：
 

@@ -2,15 +2,17 @@ package com.example.demo.product.search;
 
 import com.example.demo.product.Product;
 import com.example.demo.product.dto.ProductResponse;
+import co.elastic.clients.elasticsearch._types.query_dsl.Query;
+import co.elastic.clients.elasticsearch._types.query_dsl.QueryBuilders;
 import java.math.BigDecimal;
 import java.util.List;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
+import org.springframework.data.elasticsearch.client.elc.NativeQuery;
 import org.springframework.data.elasticsearch.core.ElasticsearchOperations;
 import org.springframework.data.elasticsearch.core.SearchHit;
 import org.springframework.data.elasticsearch.core.query.Criteria;
-import org.springframework.data.elasticsearch.core.query.CriteriaQuery;
 import org.springframework.stereotype.Service;
 
 /** 商品写入 Elasticsearch。ES 不可用时这个 Bean 不会创建。 */
@@ -54,18 +56,26 @@ public class ProductSearchService {
             return List.of();
         }
         try {
-            Criteria criteria = new Criteria("name").contains(keyword);
-            if (minPrice != null || maxPrice != null) {
-                Criteria price = new Criteria("price");
-                if (minPrice != null) {
-                    price = price.greaterThanEqual(minPrice);
+            Query query = QueryBuilders.bool(bool -> {
+                bool.must(QueryBuilders.wildcard(wildcard -> wildcard
+                        .field("name")
+                        .value("*" + escapeWildcard(keyword) + "*")
+                        .caseInsensitive(true)));
+                if (minPrice != null || maxPrice != null) {
+                    bool.filter(QueryBuilders.range(range -> range.number(number -> {
+                        number.field("price");
+                        if (minPrice != null) {
+                            number.gte(minPrice.doubleValue());
+                        }
+                        if (maxPrice != null) {
+                            number.lte(maxPrice.doubleValue());
+                        }
+                        return number;
+                    })));
                 }
-                if (maxPrice != null) {
-                    price = price.lessThanEqual(maxPrice);
-                }
-                criteria = criteria.and(price);
-            }
-            return elasticsearchOperations.search(new CriteriaQuery(criteria), ProductDocument.class)
+                return bool;
+            });
+            return elasticsearchOperations.search(NativeQuery.builder().withQuery(query).build(), ProductDocument.class)
                     .stream()
                     .map(SearchHit::getContent)
                     .map(doc -> new ProductResponse(
@@ -78,5 +88,10 @@ public class ProductSearchService {
             log.warn("搜索商品失败: {}", ex.getMessage());
             return List.of();
         }
+    }
+
+    /** 通配符查询里 * ? \ 是语法，用户输入要先转义。 */
+    private static String escapeWildcard(String value) {
+        return value.replace("\\", "\\\\").replace("*", "\\*").replace("?", "\\?");
     }
 }
