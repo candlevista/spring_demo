@@ -40,6 +40,11 @@ public class OrderController {
         return ApiResponse.ok(orderService.search(q, authentication.getName(), isAdmin(authentication)));
     }
 
+    @GetMapping("/{id}")
+    public ApiResponse<OrderResponse> get(@PathVariable Long id, Authentication authentication) {
+        return ApiResponse.ok(orderService.get(id, authentication.getName(), isAdmin(authentication)));
+    }
+
     @PutMapping("/{id}")
     public ApiResponse<OrderResponse> update(@PathVariable Long id, @Valid @RequestBody UpdateOrderRequest request,
             Authentication authentication) {

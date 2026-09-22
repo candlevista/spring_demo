@@ -1,16 +1,19 @@
 package com.example.demo.product;
 
 import com.example.demo.common.BusinessException;
+import com.example.demo.config.CacheConfig;
 import com.example.demo.product.dto.CreateProductRequest;
 import com.example.demo.product.dto.ProductResponse;
 import com.example.demo.product.search.ProductSearchService;
 import java.math.BigDecimal;
 import java.util.List;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.cache.annotation.CacheEvict;
+import org.springframework.cache.annotation.Cacheable;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 
-/** 商品的添加、详情、删除和搜索。搜索走 Elasticsearch，详情和删除以 MySQL 为准。 */
+/** 商品的添加、详情、删除和搜索。详情走 Redis 注解缓存；搜索走 Elasticsearch。 */
 @Service
 public class ProductService {
 
@@ -29,11 +32,13 @@ public class ProductService {
         return ProductResponse.from(product);
     }
 
+    /** 命中 Redis / 内存 cache「products」则不查库；创建不预热，首次详情写入。 */
+    @Cacheable(cacheNames = CacheConfig.PRODUCTS_CACHE, key = "#id")
     public ProductResponse get(Long id) {
-        Product product = require(id);
-        return ProductResponse.from(product);
+        return ProductResponse.from(require(id));
     }
 
+    @CacheEvict(cacheNames = CacheConfig.PRODUCTS_CACHE, key = "#id")
     public void delete(Long id) {
         require(id);
         productMapper.deleteById(id);

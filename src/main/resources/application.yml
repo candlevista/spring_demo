@@ -67,3 +67,7 @@ app:
   redis:
     # 用户信息缓存多久，过期后下次 /api/auth/me 会回源 MySQL 再写入 Redis。
     user-cache-ttl: 10m
+    # 商品详情（@Cacheable cache=products）TTL。
+    product-cache-ttl: 10m
+    # 订单详情（OrderCacheService）TTL。
+    order-cache-ttl: 10m

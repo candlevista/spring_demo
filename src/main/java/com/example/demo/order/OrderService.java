@@ -20,7 +20,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-/** 订单以 MySQL 为准。搜索走 Elasticsearch，没开 ES 时搜索返回 503，增删改不受影响。 */
+/** 订单以 MySQL 为准。详情可走 Redis 编程缓存；搜索走 Elasticsearch。 */
 @Service
 public class OrderService {
 
@@ -29,14 +29,17 @@ public class OrderService {
     private final ProductMapper productMapper;
     private final UserMapper userMapper;
     private final ObjectProvider<OrderSearchService> orderSearchService;
+    private final ObjectProvider<OrderCacheService> orderCacheService;
 
     public OrderService(OrderMapper orderMapper, OrderItemMapper orderItemMapper, ProductMapper productMapper,
-            UserMapper userMapper, ObjectProvider<OrderSearchService> orderSearchService) {
+            UserMapper userMapper, ObjectProvider<OrderSearchService> orderSearchService,
+            ObjectProvider<OrderCacheService> orderCacheService) {
         this.orderMapper = orderMapper;
         this.orderItemMapper = orderItemMapper;
         this.productMapper = productMapper;
         this.userMapper = userMapper;
         this.orderSearchService = orderSearchService;
+        this.orderCacheService = orderCacheService;
     }
 
     @Transactional
@@ -54,6 +57,30 @@ public class OrderService {
         });
         index(order, user.getUsername(), items);
         return toResponse(order, user.getUsername(), items);
+    }
+
+    /**
+     * 先读 Redis，未命中再查库并回填；无论是否命中都做本人/管理员校验。
+     */
+    public OrderResponse get(Long id, String username, boolean admin) {
+        OrderCacheService cache = orderCacheService.getIfAvailable();
+        OrderResponse response = cache == null ? null : cache.get(id).orElse(null);
+        if (response == null) {
+            Order order = requireOrder(id);
+            User owner = userMapper.selectById(order.getUserId());
+            if (owner == null) {
+                throw new BusinessException(HttpStatus.NOT_FOUND, "用户不存在");
+            }
+            List<OrderItem> items = itemsOf(id);
+            response = toResponse(order, owner.getUsername(), items);
+            if (cache != null) {
+                cache.put(response);
+            }
+        }
+        if (!admin && !response.username().equals(username)) {
+            throw new BusinessException(HttpStatus.FORBIDDEN, "不能查看别人的订单");
+        }
+        return response;
     }
 
     @Transactional
@@ -79,7 +106,9 @@ public class OrderService {
         }
         orderMapper.updateById(order);
         index(order, owner.getUsername(), items);
-        return toResponse(order, owner.getUsername(), items);
+        OrderResponse response = toResponse(order, owner.getUsername(), items);
+        orderCacheService.ifAvailable(c -> c.evict(id));
+        return response;
     }
 
     @Transactional
@@ -89,6 +118,7 @@ public class OrderService {
         orderItemMapper.delete(new LambdaQueryWrapper<OrderItem>().eq(OrderItem::getOrderId, id));
         orderMapper.deleteById(id);
         orderSearchService.ifAvailable(search -> search.delete(id));
+        orderCacheService.ifAvailable(cache -> cache.evict(id));
     }
 
     public List<OrderResponse> search(String keyword, String username, boolean admin) {

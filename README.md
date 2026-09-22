@@ -255,8 +255,18 @@ curl -s http://服务器IP:8080/api/es/ping
 各服务使用 `json-file` 驱动，并限制单文件 `10m`、最多 `5` 份滚动。应用日志：
 
 ```bash
+# 查看终端能显示的日志
 docker compose --profile app logs -f app
-docker compose --profile app logs --tail=200 -t app
+# 只查看错误开头的日志
+docker compose --profile app logs --no-color app 2>&1 | grep -E "ERROR|WARN|Exception"
+# 把应用最近 400 行日志交给 less 显示
+# 空格或f：往下翻一页
+# b：往上翻一页
+# 方向键或j/k：上下移动一行
+# /未处理异常 然后回车：向下搜索这几个字，跳到错误开头
+# n：跳到下一个匹配
+# q：退出 less，回到普通命令行
+docker compose --profile app logs --no-color --tail 400 app 2>&1 | less
 ```
 
 改过 `logging` 配置后，需要**重建容器**才会生效（例如 `docker compose --profile app up -d --force-recreate`）。
@@ -356,7 +366,7 @@ curl -s -X POST http://localhost:8080/api/es/users/reindex \
   -H "Authorization: Bearer $TOKEN"
 ```
 
-商品（详情走 MySQL，搜索走 Elasticsearch；ES 没开时搜索返回 503，添加和详情仍可用）：
+商品（详情走 MySQL，并用 Spring Cache 注解缓存到 Redis，cache 名 `products`；搜索走 Elasticsearch。ES 没开时搜索返回 503，添加和详情仍可用）：
 
 ```bash
 curl -s -X POST http://localhost:8080/api/products \
@@ -374,13 +384,16 @@ curl -s -X DELETE http://localhost:8080/api/products/1 \
   -H "Authorization: Bearer $TOKEN"
 ```
 
-订单（关联当前登录用户和商品；普通用户只能改、删、搜自己的订单，管理员可以操作全部。ES 没开时搜索返回 503）：
+订单（关联当前登录用户和商品；可查详情。普通用户只能查、改、删、搜自己的订单，管理员可以操作全部。详情用编程式 Redis 缓存；ES 没开时搜索返回 503）：
 
 ```bash
 curl -s -X POST http://localhost:8080/api/orders \
   -H "Authorization: Bearer $TOKEN" \
   -H 'Content-Type: application/json' \
   -d '{"items":[{"productId":1,"quantity":2}]}'
+
+curl -s http://localhost:8080/api/orders/1 \
+  -H "Authorization: Bearer $TOKEN"
 
 curl -s -X PUT http://localhost:8080/api/orders/1 \
   -H "Authorization: Bearer $TOKEN" \
@@ -454,7 +467,7 @@ frontend/                    # 静态登录页
 | MyBatis-Plus              | 访问 MySQL。`insert` 等用 `BaseMapper`，自定义 SQL 放 `src/main/resources/mapper/<业务>/XxxMapper.xml` |
 | Flyway                    | 表结构版本化迁移，脚本在 `src/main/resources/db/migration/`                                            |
 | MySQL 8.4                 | `localhost:3306`，库名 `demo`，root / `12345678`                                               |
-| Redis                     | 缓存 `/api/auth/me` 的用户信息，默认 10 分钟                                                           |
+| Redis                     | 用户信息（编程）、商品详情（`@Cacheable`）、订单详情（`OrderCacheService`）；TTL 见 `app.redis.*`，默认各 10 分钟 |
 | Elasticsearch 8.17        | 索引 `demo_users`（用户名）、`demo_products`（商品名）、`demo_orders`（订单里的商品名）                           |
 
 
@@ -468,7 +481,7 @@ Redis / ES 没启动时，登录注册仍走 MySQL，不会把应用拖死。
 | `application.yml`      | 公共配置；默认 profile 为 `dev`；Flyway 与 sql.init                       |
 | `application-dev.yml`  | 本地 Docker：`localhost` MySQL / Redis / ES                        |
 | `application-prod.yml` | 生产：用 `MYSQL_*`、`REDIS_*`、`ELASTICSEARCH_URIS`、`JWT_SECRET` 环境变量 |
-| `application-test.yml` | 单元测试：内存 H2，排除 Redis / ES，并提供测试用 JWT 密钥                          |
+| `application-test.yml` | 单元测试：内存 H2，排除 Redis / ES；商品注解缓存落到内存 `CacheManager`；提供测试用 JWT 密钥 |
 | `db/migration/V*.sql`  | Flyway 迁移脚本；应用启动时自动执行未跑过的版本                                     |
 
 

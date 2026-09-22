@@ -24,7 +24,7 @@ class HelloWorldTests {
         mockMvc.perform(get("/api/hello-world"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value(0))
-                .andExpect(jsonPath("$.data").value("Hello World"));
+                .andExpect(jsonPath("$.data").value("Hello 杰哥"));
     }
 
     @Test
