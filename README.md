@@ -200,12 +200,16 @@ docker compose --profile app ps
 ```bash
 # 服务器本机
 curl -s http://127.0.0.1:8080/actuator/health
-# 期望：{"status":"UP"}
+# 期望 status=UP，且 components 含 db / diskSpace / ping（均为 UP）
+
+curl -s http://127.0.0.1:8080/actuator/info
+# 期望含 app.name 等元信息
 
 curl -s http://127.0.0.1:8080/api/hello-world
 
 # 外网（换成服务器 IP 或域名）
 curl -s http://服务器IP:8080/actuator/health
+curl -s http://服务器IP:8080/actuator/info
 curl -s http://服务器IP:8080/api/hello-world
 ```
 
@@ -293,7 +297,7 @@ docker compose --profile app logs --no-color --tail 400 app 2>&1 | less
 | 构建耗时         | 首次 `--build` 要下基础镜像和 Maven 依赖，可能较慢；以后有 Docker 层缓存会快很多               |
 | 静态页          | `frontend/index.html` 需把接口地址改成服务器 IP/域名，或用 Nginx 同源代理               |
 | 日志与容器        | `json-file` 日志随容器；`docker compose down` 删容器后旧日志一般也没了，滚动只防磁盘撑满       |
-| 应用探活         | Compose 通过 `/actuator/health` 判定 `app` 是否 healthy；Redis / ES 不参与该判定 |
+| 应用探活         | Compose 通过 `/actuator/health` 判定 `app` 是否 healthy；详情见下文 Actuator；Redis / ES 不参与总体 UP/DOWN |
 
 
 
@@ -319,18 +323,66 @@ docker compose --profile app logs --no-color --tail 400 app 2>&1 | less
 Authorization: Bearer <token>
 ```
 
+### Swagger UI
 
+本地启动后打开：
+
+- UI：<http://localhost:8080/swagger-ui.html>
+- OpenAPI JSON：<http://localhost:8080/v3/api-docs>
+
+用法：先在文档里调用 `POST /api/auth/login`（演示账号 `admin` / `admin123`），复制返回的 `token`，点右上角 **Authorize**，填入 token（可带或不带 `Bearer ` 前缀）后调试需登录接口。
+
+生产若不希望暴露文档，在 `application-prod.yml` 增加：
+
+```yaml
+springdoc:
+  api-docs:
+    enabled: false
+```
 
 ### 公开
 
 ```bash
 curl http://localhost:8080/api/hello-world
 curl http://localhost:8080/actuator/health
+curl http://localhost:8080/actuator/info
 curl http://localhost:8080/api/redis/ping
 curl http://localhost:8080/api/es/ping
 ```
 
-`/actuator/health` 给 Docker Compose 探活用；只暴露 health，不含 env 等敏感端点。Redis / ES 不参与该判定（与业务降级策略一致）。
+`/actuator/health` 给 Docker Compose 探活用，详情含 `db` / `diskSpace` / `ping`；Redis / ES 不参与总体 UP/DOWN（与业务降级一致）。`/actuator/info` 返回应用名等元信息。不开放 `env`、`beans` 等敏感端点。
+
+### Actuator（健康与信息）
+
+依赖 `spring-boot-starter-actuator`。当前对外只暴露 **`health`**、**`info`**（匿名可访问）；其它端点默认需登录，且未列入 `management.endpoints.web.exposure.include`。
+
+#### `/actuator/health`
+
+`show-details: always`，响应里除总 `status` 外还有 `components`：
+
+| 组件 | 含义 | 是否影响总体 UP/DOWN |
+| --- | --- | --- |
+| `db` | 数据源（本地 MySQL / 测试 H2）能否连通 | 是 |
+| `diskSpace` | 磁盘剩余空间是否够用 | 是（过低会 DOWN） |
+| `ping` | 应用进程存活 | 是 |
+
+**故意关闭**（配置里 `management.health.redis/elasticsearch.enabled: false`）：
+
+- Redis、Elasticsearch 挂了时业务可降级，若它们把总 status 打成 DOWN，Compose 会反复重启 `app`。
+- 中间件是否通可用 `/api/redis/ping`、`/api/es/ping` 单独查。
+
+Compose 探活只认总 status 是否为 `UP`（见 `docker-compose.yml` 里 `app` 的 healthcheck）。
+
+#### `/actuator/info`
+
+返回 `info.app.*`（应用名、描述、Java 版本等），配置在 `application.yml` 的 `info:` 与 `management.info.env.enabled`。
+
+```bash
+curl -s http://localhost:8080/actuator/info
+# 示例：{"app":{"name":"demo","description":"...","java":"17.0.x"}}
+```
+
+生产若不想对外暴露详情，可将 `management.endpoint.health.show-details` 改为 `never` 或 `when_authorized`，并视需要关掉 `info` 的匿名访问。
 
 ### 登录 / 注册 / 当前用户
 
@@ -469,6 +521,7 @@ frontend/                    # 静态登录页
 | MySQL 8.4                 | `localhost:3306`，库名 `demo`，root / `12345678`                                               |
 | Redis                     | 用户信息（编程）、商品详情（`@Cacheable`）、订单详情（`OrderCacheService`）；TTL 见 `app.redis.*`，默认各 10 分钟 |
 | Elasticsearch 8.17        | 索引 `demo_users`（用户名）、`demo_products`（商品名）、`demo_orders`（订单里的商品名）                           |
+| Actuator                  | 暴露 `health`（`db` / `diskSpace` / `ping`）与 `info`；Redis、ES 健康指示器关闭，避免拖垮探活           |
 
 
 Redis / ES 没启动时，登录注册仍走 MySQL，不会把应用拖死。
@@ -478,7 +531,7 @@ Redis / ES 没启动时，登录注册仍走 MySQL，不会把应用拖死。
 
 | 文件                     | 用途                                                              |
 | ---------------------- | --------------------------------------------------------------- |
-| `application.yml`      | 公共配置；默认 profile 为 `dev`；Flyway 与 sql.init                       |
+| `application.yml`      | 公共配置；默认 profile 为 `dev`；Flyway、Actuator（health/info）、springdoc |
 | `application-dev.yml`  | 本地 Docker：`localhost` MySQL / Redis / ES                        |
 | `application-prod.yml` | 生产：用 `MYSQL_*`、`REDIS_*`、`ELASTICSEARCH_URIS`、`JWT_SECRET` 环境变量 |
 | `application-test.yml` | 单元测试：内存 H2，排除 Redis / ES；商品注解缓存落到内存 `CacheManager`；提供测试用 JWT 密钥 |

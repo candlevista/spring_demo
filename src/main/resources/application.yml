@@ -29,21 +29,39 @@ logging:
     root: INFO
     com.example.demo: INFO
 
-# 只暴露健康检查，给 Docker / 探活用；不开放 info、env 等敏感端点。
+# Actuator：健康检查（Docker 探活）+ info；不开放 env/beans 等敏感端点。
+# health 详情含 db / diskSpace / ping；Redis、ES 故意不参与总体 UP/DOWN。
 management:
   endpoints:
     web:
       exposure:
-        include: health
+        include: health,info
   endpoint:
     health:
-      show-details: never
+      # 演示方便直接看组件状态；公网生产可改回 never 或 when_authorized
+      show-details: always
+  info:
+    env:
+      enabled: true
   health:
+    db:
+      enabled: true
+    diskspace:
+      enabled: true
+    ping:
+      enabled: true
     # Redis / ES 挂了时业务仍可降级，不应把整个应用判为 DOWN（否则 Compose 会反复重启）。
     redis:
       enabled: false
     elasticsearch:
       enabled: false
+
+# /actuator/info 返回的应用元信息（management.info.env.enabled=true 时生效）
+info:
+  app:
+    name: ${spring.application.name}
+    description: Spring Boot demo（JWT / MyBatis / Redis / ES）
+    java: ${java.version}
 
 mybatis-plus:
   # 自定义 SQL 写在 resources/mapper/<业务>/XxxMapper.xml，和 Java 接口同名。
@@ -57,6 +75,14 @@ mybatis-plus:
     db-config:
       # AUTO = 用数据库自增主键，对应 users.id 的 AUTO_INCREMENT。
       id-type: auto
+
+# OpenAPI / Swagger UI（springdoc）。生产若不想暴露文档：
+# springdoc.api-docs.enabled: false
+springdoc:
+  swagger-ui:
+    path: /swagger-ui.html
+    tags-sorter: alpha
+    operations-sorter: alpha
 
 app:
   jwt:
