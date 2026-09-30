@@ -2,13 +2,21 @@
 #   1) build 阶段用 JDK 17 编译打 jar
 #   2) 运行阶段只用 JRE，最终镜像更小、不含源码和 Maven
 #
-# 本地构建示例：
+# 本地（能访问 Docker Hub）:
 #   docker build -t spring-demo-app:local .
-# Compose 里一般用：
 #   docker compose --profile app up -d --build
+#
+# 服务器（Hub 不通、已有本地 temurin 镜像）用镜像 ID，避免再访问 registry：
+#   ./scripts/build-on-server.sh
+
+# 经典 builder（DOCKER_BUILDKIT=0）要求：用于 FROM 的 ARG 必须全部写在第一个 FROM 之前，
+# 否则第二阶段 FROM ${JRE_IMAGE} 会展开为空（base name should not be blank）。
+ARG JDK_IMAGE=eclipse-temurin:17-jdk-jammy
+ARG JRE_IMAGE=eclipse-temurin:17-jre-jammy
 
 # ---------- 构建阶段 ----------
-FROM eclipse-temurin:17-jdk-jammy AS build
+# 可通过 --build-arg JDK_IMAGE=<本地镜像ID> 强制用已导入的基础镜像
+FROM ${JDK_IMAGE} AS build
 WORKDIR /workspace
 
 # 先拷 Wrapper 和 pom，方便后面依赖层被 Docker 缓存复用
@@ -16,16 +24,16 @@ COPY mvnw pom.xml ./
 COPY .mvn .mvn
 RUN chmod +x mvnw
 
-# 只解析依赖、不编译业务代码；src 没变时重建镜像可跳过重新下依赖
-RUN ./mvnw -B -q -DskipTests dependency:resolve
+# 国内 Maven 中央仓可能慢/不稳，构建时走阿里云镜像
+RUN ./mvnw -B -q -s .mvn/aliyun-settings.xml -DskipTests dependency:resolve
 
 # 再拷源码并打包（-DskipTests：镜像构建阶段不跑单测）
 COPY src src
-RUN ./mvnw -B -DskipTests package \
+RUN ./mvnw -B -s .mvn/aliyun-settings.xml -DskipTests package \
     && cp target/demo-*.jar /workspace/app.jar
 
 # ---------- 运行阶段 ----------
-FROM eclipse-temurin:17-jre-jammy
+FROM ${JRE_IMAGE}
 WORKDIR /app
 
 # 非 root 用户跑进程；装 curl 给 Compose healthcheck 用（探活由 root 执行，不经过 spring 用户）

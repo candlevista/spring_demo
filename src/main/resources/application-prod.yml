@@ -30,7 +30,11 @@ logging:
     org.springframework.security: WARN
     com.baomidou.mybatisplus: WARN
 
-# 生产环境不暴露 API 文档
+# 演示环境开放 Swagger；正式上线若不想暴露文档可改回：
+# springdoc.api-docs.enabled: false
+# springdoc.swagger-ui.enabled: false
 springdoc:
   api-docs:
-    enabled: false
+    enabled: true
+  swagger-ui:
+    enabled: true

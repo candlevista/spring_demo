@@ -93,14 +93,16 @@ docker compose --profile app down -v
 
 ## 发版到服务器（源码拷贝）
 
-不经过镜像仓库：把源码同步到服务器，在服务器上用 Docker 构建并启动。服务器只需安装 **Docker**（含 Compose 插件），不必单独装 JDK / Maven。
+不经过镜像仓库：本机 `rsync` 源码 → 服务器上用 Docker 编译并启动。服务器只需 **Docker**（含 Compose），不必单独装 JDK / Maven。
 
-下面把 `user@你的服务器` 和 `/opt/spring_demo` 换成你的 SSH 账号与目录。
+阿里云等环境常访问不了 Docker Hub，**推荐始终用** `scripts/build-on-server.sh`（用已导入的 amd64 基础镜像 ID 构建，不拉 Hub；Maven 走阿里云）。
+
+下面把 `root@你的服务器`、`/opt/spring_demo` 换成你的 SSH 账号与目录。
 
 ### 1. 本机：同步源码
 
 ```bash
-# 在项目根目录执行；不要传 .env（密钥在服务器上单独建）
+# 在项目根目录执行；不要传 .env（密钥只在服务器上维护）
 rsync -avz --delete \
   --exclude target \
   --exclude .git \
@@ -114,6 +116,40 @@ rsync -avz --delete \
 
 ### 2. 服务器：首次发版
 
+#### 2.1 一次性：导入 JDK/JRE 基础镜像（Hub 不通时必做）
+
+在本机（能访问 Docker Hub）导出 **linux/amd64** 单架构镜像，再传到服务器：
+
+```bash
+# Mac（Apple Silicon 也要加 --platform，否则可能是 arm64 / 空索引）
+docker pull --platform linux/amd64 eclipse-temurin:17-jdk-jammy
+docker pull --platform linux/amd64 eclipse-temurin:17-jre-jammy
+
+docker save eclipse-temurin:17-jdk-jammy | gzip > /tmp/temurin-jdk-17-amd64.tar.gz
+docker save eclipse-temurin:17-jre-jammy | gzip > /tmp/temurin-jre-17-amd64.tar.gz
+
+scp /tmp/temurin-jdk-17-amd64.tar.gz /tmp/temurin-jre-17-amd64.tar.gz root@你的服务器:/tmp/
+```
+
+服务器上 load 并打固定标签（脚本会优先找这两个名字）：
+
+```bash
+gunzip -c /tmp/temurin-jdk-17-amd64.tar.gz | docker load
+gunzip -c /tmp/temurin-jre-17-amd64.tar.gz | docker load
+
+# load 后的原始 tag 可能是 eclipse-temurin:...，再打脚本用的别名：
+docker tag eclipse-temurin:17-jdk-jammy temurin-jdk:17-amd64
+docker tag eclipse-temurin:17-jre-jammy temurin-jre:17-amd64
+
+# 确认能跑（Architecture 为空但 java -version 正常也算可用）
+docker run --rm --pull=never temurin-jdk:17-amd64 java -version
+docker run --rm --pull=never temurin-jre:17-amd64 java -version
+```
+
+MySQL / Redis / Elasticsearch 镜像若服务器上也没有，同样用本机 `docker pull` → `save` → `scp` → `load` 导入一次即可（之后很少再动）。
+
+#### 2.2 配置 `.env` 与系统参数
+
 ```bash
 ssh root@你的服务器
 cd /opt/spring_demo
@@ -121,14 +157,14 @@ cd /opt/spring_demo
 cp .env.example .env
 ```
 
-`.env` 是隐藏文件，`ls` 默认看不到，用 `ls -la .env` 确认。然后生成 JWT 密钥并编辑：
+`.env` 是隐藏文件，用 `ls -la .env` 确认。生成 JWT 密钥并编辑：
 
 ```bash
 openssl rand -base64 48
 nano .env
 ```
 
-在编辑器里至少改这几项（把 `openssl` 输出贴进 `JWT_SECRET`，不要留着 `$(...)`）：
+至少改这几项（把 `openssl` 输出贴进 `JWT_SECRET`，不要留着 `$(...)`）：
 
 ```bash
 MYSQL_ROOT_PASSWORD=换成强密码      # MySQL 容器的 root 密码
@@ -137,11 +173,11 @@ MYSQL_PASSWORD=换成同一个强密码     # Spring 连库用，一般与 root 
 JWT_SECRET=刚生成的那串             # 至少 32 字符
 ```
 
-`MYSQL_URL`、`REDIS_HOST`、`ELASTICSEARCH_URIS` 等可保持示例里的 `localhost`，不用改。`app` 服务会在 compose 里覆盖成容器服务名 `mysql` / `redis` / `elasticsearch`。
+`MYSQL_URL`、`REDIS_HOST`、`ELASTICSEARCH_URIS` 等可保持示例里的 `localhost`。`app` 服务会在 compose 里覆盖成容器服务名 `mysql` / `redis` / `elasticsearch`。
 
 `nano`：`Ctrl+O` 回车保存，`Ctrl+X` 退出。
 
-Elasticsearch 需要足够的内存映射上限（Ubuntu / 阿里云常见默认值不够）：
+Elasticsearch 需要足够的内存映射上限（Ubuntu / 阿里云常见默认不够）：
 
 ```bash
 sysctl vm.max_map_count
@@ -150,19 +186,30 @@ sudo sysctl -w vm.max_map_count=262144
 echo 'vm.max_map_count=262144' | sudo tee -a /etc/sysctl.conf
 ```
 
-构建并启动：
+#### 2.3 首次构建并启动
+
+```bash
+cd /opt/spring_demo
+chmod +x scripts/build-on-server.sh
+./scripts/build-on-server.sh
+```
+
+开放防火墙 / 安全组的 **8080**（或前面再挂 Nginx 反代）。不要对公网开放 3306 / 6379 / 9200。
+
+若服务器**能稳定访问 Docker Hub**，也可直接：
 
 ```bash
 docker compose --profile app up -d --build
 ```
 
-开放防火墙 / 安全组的 **8080**（或前面再挂 Nginx 反代到 8080）。不要对公网开放 3306 / 6379 / 9200。
+### 3. 以后发版（日常操作，两步）
 
-### 3. 以后发版（更新代码）
+本机改完代码、测过之后：
 
-本机改完再同步一次：
+**① 本机同步源码**（不要覆盖服务器 `.env`）：
 
 ```bash
+cd /Users/你的路径/spring_demo
 rsync -avz --delete \
   --exclude target \
   --exclude .git \
@@ -172,15 +219,26 @@ rsync -avz --delete \
   ./ root@你的服务器:/opt/spring_demo/
 ```
 
-服务器上只重建应用容器（中间件数据卷会保留）：
+**② 服务器重建应用**（MySQL / Redis / ES 数据卷保留，只重建 `app`）：
 
 ```bash
 ssh root@你的服务器
 cd /opt/spring_demo
-docker compose --profile app up -d --build app
+./scripts/build-on-server.sh
 ```
 
+脚本会：校验本地 `temurin-*-amd64` → 用镜像 ID 多阶段构建 `spring-demo-app:local` → `compose up --force-recreate app`。Maven 依赖走阿里云，不访问 Docker Hub。
 
+构建日志里若出现连不上 `archive.ubuntu.com` 的警告，只要后面有 `Successfully built` 一般可忽略（当前运行镜像里已有 `curl`）。脚本末尾立刻 curl 可能得到 `Connection reset` / HTTP `000`，等 Spring 冷启动 30～60 秒再查一次即可。
+
+只改了个别文件时，也可只同步相关路径，例如：
+
+```bash
+rsync -avz Dockerfile scripts/build-on-server.sh root@你的服务器:/opt/spring_demo/
+rsync -avz src/ root@你的服务器:/opt/spring_demo/src/
+```
+
+再在服务器执行 `./scripts/build-on-server.sh`。
 
 ### 4. 部署后检查
 
@@ -238,6 +296,10 @@ curl -s http://服务器IP:8080/api/auth/me \
 
 curl -s http://服务器IP:8080/api/redis/ping
 curl -s http://服务器IP:8080/api/es/ping
+
+# Swagger（演示环境已在 prod 打开；正式上线可再关掉）
+curl -s -o /dev/null -w "swagger-ui HTTP %{http_code}\n" http://服务器IP:8080/swagger-ui.html
+# 浏览器：http://服务器IP:8080/swagger-ui.html
 ```
 
 
@@ -250,6 +312,9 @@ curl -s http://服务器IP:8080/api/es/ping
 | `app` 一直 `starting` / `unhealthy` | 还在冷启动，或 `logs app` 里连不上 MySQL / JWT 未配 |
 | 本机 curl 通、外网不通                    | 安全组 / 防火墙未放行 8080                      |
 | 登录失败 / 401                        | `.env` 与库不一致、空库未写入演示账号，或 JWT 配置问题      |
+| Swagger 500                       | `application-prod.yml` 里关掉了 `springdoc.api-docs` |
+| 构建时 `archive.ubuntu.com` 超时       | 国内 ECS 常见；curl 已在基础镜像里则可忽略             |
+| `缺少本地 JDK/JRE 镜像` / java 跑不起来     | 重新按「2.1」导入 amd64 并打 `temurin-*-amd64` 标签 |
 
 
 最快验收：`ps` 里 `app` 为 `healthy`，且 `/actuator/health` 返回 `UP`。
@@ -273,7 +338,7 @@ docker compose --profile app logs --no-color app 2>&1 | grep -E "ERROR|WARN|Exce
 docker compose --profile app logs --no-color --tail 400 app 2>&1 | less
 ```
 
-改过 `logging` 配置后，需要**重建容器**才会生效（例如 `docker compose --profile app up -d --force-recreate`）。
+改过 `logging` 配置后，需要**重建容器**才会生效（例如再跑一次 `./scripts/build-on-server.sh`，或 `docker compose --profile app up -d --force-recreate app`）。
 
 ### 6. 回滚 / 停服
 
@@ -282,7 +347,7 @@ docker compose --profile app logs --no-color --tail 400 app 2>&1 | less
 | ----------------------- | ---------------------------------------------- |
 | 停掉全部容器（保留数据）            | `docker compose --profile app down`            |
 | 停掉并清空 MySQL/Redis/ES 数据 | `docker compose --profile app down -v`（会丢库，慎用） |
-| 回滚                      | 本机切到旧提交后再 `rsync`，服务器再执行 `up -d --build app`   |
+| 回滚                      | 本机切到旧提交 → `rsync` → 服务器 `./scripts/build-on-server.sh` |
 
 
 
@@ -290,13 +355,15 @@ docker compose --profile app logs --no-color --tail 400 app 2>&1 | less
 ### 7. 注意
 
 
-| 点            | 说明                                                                  |
-| ------------ | ------------------------------------------------------------------- |
-| `.env`       | 只在服务器上维护，不要从本机覆盖过去，也不要提交 git                                        |
-| 已有 MySQL 数据卷 | 只改 `.env` 里的密码不会自动改库内 root 密码                                       |
-| 构建耗时         | 首次 `--build` 要下基础镜像和 Maven 依赖，可能较慢；以后有 Docker 层缓存会快很多               |
-| 静态页          | `frontend/index.html` 需把接口地址改成服务器 IP/域名，或用 Nginx 同源代理               |
-| 日志与容器        | `json-file` 日志随容器；`docker compose down` 删容器后旧日志一般也没了，滚动只防磁盘撑满       |
+| 点            | 说明                                                                                        |
+| ------------ | ----------------------------------------------------------------------------------------- |
+| 日常发版         | 本机 `rsync`（排除 `.env`）→ 服务器 `./scripts/build-on-server.sh`；不要用会拉 Hub 的 `--build`（Hub 不通时） |
+| `.env`       | 只在服务器上维护，不要从本机覆盖过去，也不要提交 git                                                              |
+| 已有 MySQL 数据卷 | 只改 `.env` 里的密码不会自动改库内 root 密码                                                             |
+| 基础镜像         | `temurin-jdk:17-amd64` / `temurin-jre:17-amd64` 只需导入一次，丢了再按「2.1」重做                           |
+| 构建耗时         | 首次要下 Maven 依赖较慢；以后有 Docker 层缓存会快很多                                                          |
+| 静态页          | `frontend/index.html` 需把接口地址改成服务器 IP/域名，或用 Nginx 同源代理                                     |
+| 日志与容器        | `json-file` 日志随容器；`docker compose down` 删容器后旧日志一般也没了，滚动只防磁盘撑满                             |
 | 应用探活         | Compose 通过 `/actuator/health` 判定 `app` 是否 healthy；详情见下文 Actuator；Redis / ES 不参与总体 UP/DOWN |
 
 
@@ -323,14 +390,16 @@ docker compose --profile app logs --no-color --tail 400 app 2>&1 | less
 Authorization: Bearer <token>
 ```
 
+
+
 ### Swagger UI
 
 本地启动后打开：
 
-- UI：<http://localhost:8080/swagger-ui.html>
-- OpenAPI JSON：<http://localhost:8080/v3/api-docs>
+- UI：[http://localhost:8080/swagger-ui.html](http://localhost:8080/swagger-ui.html)
+- OpenAPI JSON：[http://localhost:8080/v3/api-docs](http://localhost:8080/v3/api-docs)
 
-用法：先在文档里调用 `POST /api/auth/login`（演示账号 `admin` / `admin123`），复制返回的 `token`，点右上角 **Authorize**，填入 token（可带或不带 `Bearer ` 前缀）后调试需登录接口。
+用法：先在文档里调用 `POST /api/auth/login`（演示账号 `admin` / `admin123`），复制返回的 `token`，点右上角 **Authorize**，填入 token（可带或不带 `Bearer`  前缀）后调试需登录接口。
 
 生产若不希望暴露文档，在 `application-prod.yml` 增加：
 
@@ -339,6 +408,8 @@ springdoc:
   api-docs:
     enabled: false
 ```
+
+
 
 ### 公开
 
@@ -354,17 +425,19 @@ curl http://localhost:8080/api/es/ping
 
 ### Actuator（健康与信息）
 
-依赖 `spring-boot-starter-actuator`。当前对外只暴露 **`health`**、**`info`**（匿名可访问）；其它端点默认需登录，且未列入 `management.endpoints.web.exposure.include`。
+依赖 `spring-boot-starter-actuator`。当前对外只暴露 `health`、`info`（匿名可访问）；其它端点默认需登录，且未列入 `management.endpoints.web.exposure.include`。
 
 #### `/actuator/health`
 
 `show-details: always`，响应里除总 `status` 外还有 `components`：
 
-| 组件 | 含义 | 是否影响总体 UP/DOWN |
-| --- | --- | --- |
-| `db` | 数据源（本地 MySQL / 测试 H2）能否连通 | 是 |
-| `diskSpace` | 磁盘剩余空间是否够用 | 是（过低会 DOWN） |
-| `ping` | 应用进程存活 | 是 |
+
+| 组件          | 含义                        | 是否影响总体 UP/DOWN |
+| ----------- | ------------------------- | -------------- |
+| `db`        | 数据源（本地 MySQL / 测试 H2）能否连通 | 是              |
+| `diskSpace` | 磁盘剩余空间是否够用                | 是（过低会 DOWN）    |
+| `ping`      | 应用进程存活                    | 是              |
+
 
 **故意关闭**（配置里 `management.health.redis/elasticsearch.enabled: false`）：
 
@@ -519,9 +592,9 @@ frontend/                    # 静态登录页
 | MyBatis-Plus              | 访问 MySQL。`insert` 等用 `BaseMapper`，自定义 SQL 放 `src/main/resources/mapper/<业务>/XxxMapper.xml` |
 | Flyway                    | 表结构版本化迁移，脚本在 `src/main/resources/db/migration/`                                            |
 | MySQL 8.4                 | `localhost:3306`，库名 `demo`，root / `12345678`                                               |
-| Redis                     | 用户信息（编程）、商品详情（`@Cacheable`）、订单详情（`OrderCacheService`）；TTL 见 `app.redis.*`，默认各 10 分钟 |
+| Redis                     | 用户信息（编程）、商品详情（`@Cacheable`）、订单详情（`OrderCacheService`）；TTL 见 `app.redis.*`，默认各 10 分钟        |
 | Elasticsearch 8.17        | 索引 `demo_users`（用户名）、`demo_products`（商品名）、`demo_orders`（订单里的商品名）                           |
-| Actuator                  | 暴露 `health`（`db` / `diskSpace` / `ping`）与 `info`；Redis、ES 健康指示器关闭，避免拖垮探活           |
+| Actuator                  | 暴露 `health`（`db` / `diskSpace` / `ping`）与 `info`；Redis、ES 健康指示器关闭，避免拖垮探活                   |
 
 
 Redis / ES 没启动时，登录注册仍走 MySQL，不会把应用拖死。
@@ -531,7 +604,7 @@ Redis / ES 没启动时，登录注册仍走 MySQL，不会把应用拖死。
 
 | 文件                     | 用途                                                              |
 | ---------------------- | --------------------------------------------------------------- |
-| `application.yml`      | 公共配置；默认 profile 为 `dev`；Flyway、Actuator（health/info）、springdoc |
+| `application.yml`      | 公共配置；默认 profile 为 `dev`；Flyway、Actuator（health/info）、springdoc  |
 | `application-dev.yml`  | 本地 Docker：`localhost` MySQL / Redis / ES                        |
 | `application-prod.yml` | 生产：用 `MYSQL_*`、`REDIS_*`、`ELASTICSEARCH_URIS`、`JWT_SECRET` 环境变量 |
 | `application-test.yml` | 单元测试：内存 H2，排除 Redis / ES；商品注解缓存落到内存 `CacheManager`；提供测试用 JWT 密钥 |
@@ -582,7 +655,7 @@ java -jar target/demo-0.0.1-SNAPSHOT.jar --spring.profiles.active=prod
 | ---------------- | --------------------------------------------------------------------------------------------------------- |
 | 已有数据卷            | 若 MySQL 早就用旧密码初始化过，只改 `.env` 不会改库里的 root 密码，需要 `docker compose down -v` 重建（会清空数据）或手动改库密码                  |
 | 本机开发             | 继续 `./mvnw spring-boot:run`（`dev` profile）即可，不必强制用 `.env`                                                 |
-| 应用进 Compose / 发版 | 本地或服务器：`docker compose --profile app up -d --build`；详见上文「发版到服务器」；app 已写好服务名，`.env` 里 localhost 仍给本机 jar 用 |
+| 应用进 Compose / 发版 | 本地：`docker compose --profile app up -d --build`；服务器（Hub 不通）：`rsync` + `./scripts/build-on-server.sh`，详见「发版到服务器」 |
 
 
 
