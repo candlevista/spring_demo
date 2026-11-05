@@ -35,8 +35,6 @@ export JAVA_HOME=$(/usr/libexec/java_home -v 17)
 ./mvnw spring-boot:run
 ```
 
-
-
 ### 方式 B：应用也放进 Docker
 
 ```bash
@@ -51,8 +49,6 @@ docker compose --profile app up -d --build
 ```bash
 docker compose --profile app up -d --build app
 ```
-
-
 
 ### 方式 C：本机 jar + prod（密钥用 `.env`）
 
@@ -88,8 +84,6 @@ docker compose --profile app down
 ```bash
 docker compose --profile app down -v
 ```
-
-
 
 ## 发版到服务器（源码拷贝）
 
@@ -242,8 +236,6 @@ rsync -avz src/ root@你的服务器:/opt/spring_demo/src/
 
 ### 4. 部署后检查
 
-
-
 #### 容器状态
 
 ```bash
@@ -302,10 +294,7 @@ curl -s -o /dev/null -w "swagger-ui HTTP %{http_code}\n" http://服务器IP:8080
 # 浏览器：http://服务器IP:8080/swagger-ui.html
 ```
 
-
-
 #### 常见现象
-
 
 | 现象                                | 常见原因                                   |
 | --------------------------------- | -------------------------------------- |
@@ -315,7 +304,6 @@ curl -s -o /dev/null -w "swagger-ui HTTP %{http_code}\n" http://服务器IP:8080
 | Swagger 500                       | `application-prod.yml` 里关掉了 `springdoc.api-docs` |
 | 构建时 `archive.ubuntu.com` 超时       | 国内 ECS 常见；curl 已在基础镜像里则可忽略             |
 | `缺少本地 JDK/JRE 镜像` / java 跑不起来     | 重新按「2.1」导入 amd64 并打 `temurin-*-amd64` 标签 |
-
 
 最快验收：`ps` 里 `app` 为 `healthy`，且 `/actuator/health` 返回 `UP`。
 
@@ -342,18 +330,13 @@ docker compose --profile app logs --no-color --tail 400 app 2>&1 | less
 
 ### 6. 回滚 / 停服
 
-
 | 操作                      | 命令                                             |
 | ----------------------- | ---------------------------------------------- |
 | 停掉全部容器（保留数据）            | `docker compose --profile app down`            |
 | 停掉并清空 MySQL/Redis/ES 数据 | `docker compose --profile app down -v`（会丢库，慎用） |
 | 回滚                      | 本机切到旧提交 → `rsync` → 服务器 `./scripts/build-on-server.sh` |
 
-
-
-
 ### 7. 注意
-
 
 | 点            | 说明                                                                                        |
 | ------------ | ----------------------------------------------------------------------------------------- |
@@ -366,21 +349,14 @@ docker compose --profile app logs --no-color --tail 400 app 2>&1 | less
 | 日志与容器        | `json-file` 日志随容器；`docker compose down` 删容器后旧日志一般也没了，滚动只防磁盘撑满                             |
 | 应用探活         | Compose 通过 `/actuator/health` 判定 `app` 是否 healthy；详情见下文 Actuator；Redis / ES 不参与总体 UP/DOWN |
 
-
-
-
 ## 演示账号
 
 应用启动时 Flyway 先迁移表结构，再由 `DataInitializer` 写入演示账号（密码已 BCrypt 加密）：
-
 
 | 用户名     | 密码         | 角色           |
 | ------- | ---------- | ------------ |
 | `admin` | `admin123` | `ROLE_ADMIN` |
 | `user`  | `user123`  | `ROLE_USER`  |
-
-
-
 
 ## 接口
 
@@ -389,8 +365,6 @@ docker compose --profile app logs --no-color --tail 400 app 2>&1 | less
 ```http
 Authorization: Bearer <token>
 ```
-
-
 
 ### Swagger UI
 
@@ -408,8 +382,6 @@ springdoc:
   api-docs:
     enabled: false
 ```
-
-
 
 ### 公开
 
@@ -431,13 +403,11 @@ curl http://localhost:8080/api/es/ping
 
 `show-details: always`，响应里除总 `status` 外还有 `components`：
 
-
 | 组件          | 含义                        | 是否影响总体 UP/DOWN |
 | ----------- | ------------------------- | -------------- |
 | `db`        | 数据源（本地 MySQL / 测试 H2）能否连通 | 是              |
 | `diskSpace` | 磁盘剩余空间是否够用                | 是（过低会 DOWN）    |
 | `ping`      | 应用进程存活                    | 是              |
-
 
 **故意关闭**（配置里 `management.health.redis/elasticsearch.enabled: false`）：
 
@@ -475,8 +445,6 @@ curl -s -X POST http://localhost:8080/api/auth/register \
   -H 'Content-Type: application/json' \
   -d '{"username":"alice","password":"alice123"}'
 ```
-
-
 
 ### 需要 JWT
 
@@ -580,10 +548,7 @@ frontend/                    # 静态登录页
 - 搜索只服务当前业务，所以放在 `user/search`、`product/search`、`order/search`，不单独做全局 `search` 包。
 - 以后再加店铺，就新建同级的 `shop/` 包，不要往 `api` 里堆。
 
-
-
 ## 技术栈
-
 
 | 部分                        | 说明                                                                                         |
 | ------------------------- | ------------------------------------------------------------------------------------------ |
@@ -596,11 +561,9 @@ frontend/                    # 静态登录页
 | Elasticsearch 8.17        | 索引 `demo_users`（用户名）、`demo_products`（商品名）、`demo_orders`（订单里的商品名）                           |
 | Actuator                  | 暴露 `health`（`db` / `diskSpace` / `ping`）与 `info`；Redis、ES 健康指示器关闭，避免拖垮探活                   |
 
-
 Redis / ES 没启动时，登录注册仍走 MySQL，不会把应用拖死。
 
 ## 配置拆分
-
 
 | 文件                     | 用途                                                              |
 | ---------------------- | --------------------------------------------------------------- |
@@ -609,7 +572,6 @@ Redis / ES 没启动时，登录注册仍走 MySQL，不会把应用拖死。
 | `application-prod.yml` | 生产：用 `MYSQL_*`、`REDIS_*`、`ELASTICSEARCH_URIS`、`JWT_SECRET` 环境变量 |
 | `application-test.yml` | 单元测试：内存 H2，排除 Redis / ES；商品注解缓存落到内存 `CacheManager`；提供测试用 JWT 密钥 |
 | `db/migration/V*.sql`  | Flyway 迁移脚本；应用启动时自动执行未跑过的版本                                     |
-
 
 本地账号密码需与 `.env` / `docker-compose.yml` 一致。生产不要把真实密码提交进 git。
 
@@ -650,15 +612,11 @@ java -jar target/demo-0.0.1-SNAPSHOT.jar --spring.profiles.active=prod
 
 1. **注意**
 
-
 | 点                | 说明                                                                                                        |
 | ---------------- | --------------------------------------------------------------------------------------------------------- |
 | 已有数据卷            | 若 MySQL 早就用旧密码初始化过，只改 `.env` 不会改库里的 root 密码，需要 `docker compose down -v` 重建（会清空数据）或手动改库密码                  |
 | 本机开发             | 继续 `./mvnw spring-boot:run`（`dev` profile）即可，不必强制用 `.env`                                                 |
 | 应用进 Compose / 发版 | 本地：`docker compose --profile app up -d --build`；服务器（Hub 不通）：`rsync` + `./scripts/build-on-server.sh`，详见「发版到服务器」 |
-
-
-
 
 ## 数据库迁移（Flyway）
 
@@ -687,8 +645,6 @@ docker compose --profile app down -v
 docker compose --profile app up -d --build
 ```
 
-
-
 ## Mapper XML
 
 Java 接口仍放在业务包，例如 `com.example.demo.user.UserMapper`。自定义 SQL 放在：
@@ -707,8 +663,6 @@ src/main/resources/mapper/user/UserMapper.xml
 export JAVA_HOME=$(/usr/libexec/java_home -v 17)
 ./mvnw test
 ```
-
-
 
 ## 常见问题
 
